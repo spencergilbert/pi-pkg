@@ -1,6 +1,6 @@
 # tangled — setup
 
-The `tangled` skill has no scripts of its own; it points the agent at [`tg`](https://github.com/alyraffauf/tg), a command-line client for [Tangled](https://tangled.org), the git forge built on atproto. This file covers installing, logging in, and the two configuration knobs worth knowing; the skill assumes it already works.
+The `tangled` skill has no scripts of its own; it points the agent at [`tg`](https://github.com/alyraffauf/tg), a command-line client for [Tangled](https://tangled.org), the git forge built on atproto. This file covers installing, logging in, and the configuration knobs worth knowing; `SKILL.md` covers how to drive it, and assumes it already works. Both are written against `tg` 0.9.0.
 
 ## Install
 
@@ -53,7 +53,7 @@ tg issue create ... --account other.example.com   # one-command override (or TG_
 tg auth logout                                # removes the selected account; --all removes every one
 ```
 
-Only the account that opened an issue or PR can edit its title and body, which is why `issue edit`, `pr edit`, and `pr update` take no `-R`: they reach only the selected account's own records.
+An issue or PR lives in its author's repo, so only the account that opened it can edit, label, close, or add rounds to it. Those commands do take `-R`, but naming someone else's repository does not grant write access — log in as the author, or the write fails upstream.
 
 ## Configuration
 
@@ -64,6 +64,7 @@ appview = "https://api.tangled.org"   # read API (Bobbin)
 ssh-port = 22                         # port for an explicitly pinned knot's direct remotes
 protocol = "ssh"                      # clone URL scheme: ssh or https
 # account = "spencergilbert.dev"
+# foster-knot = "knot1.tangled.sh"    # read-only host for legacy ticket records
 # knot = "knot1.tangled.sh"           # pin repo creation instead of verified discovery
 ```
 
@@ -71,21 +72,20 @@ protocol = "ssh"                      # clone URL scheme: ssh or https
 | --- | --- | --- |
 | `appview` | `TG_APPVIEW` | `--appview` |
 | `account` | `TG_ACCOUNT` | `--account` |
+| `foster-knot` | `TG_FOSTER_KNOT` | `--foster-knot` |
 | `knot` | `TG_KNOT` | `tg repo create --knot` |
 | `ssh-port` | `TG_SSH_PORT` | — |
 | `protocol` | `TG_PROTOCOL` | — |
 
 Leave `knot` unset unless discovery is ambiguous: with no `knot`, `tg repo create` reads the account's knot registrations, verifies them, and needs exactly one to succeed. It errors and lists the candidates when several verify.
 
+`foster-knot` exists for repositories migrated from the older social model: the appview serves their tickets, but the authoritative record lives on the foster knot that accepted them, so `tg issue view` and `tg pr view` read the body and CID from there when the repository's own knot is not the one holding them. Set it only for such a repository; on a native one it is ignored.
+
 ## Remotes
 
-`tg repo clone` writes a remote that survives handle changes, renames, and transfers: the repository DID behind the `tangled.org` proxy (`git@tangled.org:did:plc:...`), or a direct remote on an explicitly pinned knot.
+`tg repo clone` writes a remote that survives handle changes, renames, and transfers: the repository DID behind the `tangled.org` proxy (`git@tangled.org:did:plc:...`), or a direct remote on an explicitly pinned knot. When it cannot resolve the DID during a clone it falls back to a `handle/repo` remote and prints the resolution error as a warning.
 
-An `origin` in `handle/repo` form lets `tg` resolve the repository automatically. The DID form does not resolve in `tg` 0.7.0, so either name the repository on every command or rewrite the remote:
-
-```bash
-git remote set-url origin git@tangled.org:spencergilbert.dev/pi-pkg
-```
+Both forms resolve when `tg` infers the repository from inside a checkout, so most commands need no `handle/repo`: it reads every remote, `origin` first, and for a custom knot host it verifies that host against the repository record before accepting the remote. Name the repository explicitly when `origin` is a fork, when the checkout has no Tangled remote, or when several remotes compete — otherwise the first one that resolves wins, which for a fork is your fork.
 
 HTTPS pushes use `tg` as a credential helper, which mints a short-lived knot token per push and stores nothing:
 
@@ -96,15 +96,24 @@ git remote set-url origin https://tangled.org/<repo-did>
 
 ## Troubleshooting
 
-- **`no Git remote matches a Tangled repository record: did:plc:...: repository DID service endpoint must be an HTTPS Knot URL, got "https://knot1.tangled.sh/repo/..."`** — remote inference on a DID-form `origin` fails. Pass the repository explicitly (`tg pr list handle/repo`, or `-R handle/repo`), or set the remote to the handle form as above.
-- **`Error: accepts 1 arg(s), received 2`** — the repository is a flag on that subcommand, not a second positional. Record commands (`pr view|diff|comment|checkout|merge`, `issue view|comment|close`) take `-R`.
+- **`no Git remote matches a Tangled repository record: ...; pass the repository as handle/repo`** — no remote in the checkout resolves, or the ones that looked Tangled failed verification (a custom knot host that disagrees with the record). Give the repository explicitly instead: `tg pr list handle/repo`, or `-R handle/repo`.
+- **`Error: accepts 1 arg(s), received 2`** — the repository is a flag on that subcommand, not a second positional. Record commands (`pr view|diff|comment|checkout|merge|update`, `issue view|comment|close|reopen|edit`) and every `pipeline` command except `list`/`status` take `-R`.
+- **`source commit ... is not the published tip of ...` / `confirm published source branch ...: retry once the source repository is available in the Git mirror`** — the branch is not pushed, or the mirror has not caught up. `git push`, wait, retry; `tg` never pushes.
+- **`fork pull requests require --base; pass the target remote branch, for example --base upstream/main`** — a fork PR needs all three of `-R <target>`, `--source-repo <fork>`, and `-B <target remote branch>` after fetching the target.
+- **`base targets "main" but ticket targets "master"`** — `pr update -B` has to select the branch the PR already targets, not a new one.
+- **`target branch ... is published at ..., but local base ... cannot provide that commit`** — fetch the target remote before creating the PR.
+- **`unknown label "..."` / `ambiguous label "..."`** — apply only names from the repository's `labels[]` in `tg repo view --json`, and only ones that appear once.
+- **`ticket changed since the expected CID; read it before retrying` / `read it before merging`** — someone moved the record between your read and your write. Re-read and re-apply; never retry blind, and never repeat a write that reported a dropped connection without checking first.
+- **`pull request is recorded as merged; its state cannot change`** — `completed` is terminal; reopen is not available for a merged PR.
 - **`fatal: not a git repository`** — `tg` shells out to `git` to infer the repository. Run it inside a checkout, or name the repository.
 - **A command that never returns** — it is waiting on `$EDITOR` or streaming logs. Pass `--body`/`--body-file`/`--title`, or bound `tg pipeline logs` with `timeout`.
 - **`handle syntax didn't validate via regex`** — handles are domains (`alice.example.com`), never bare names.
 - **Keyring error, or a hang mentioning D-Bus** — no session bus in that shell; see [Headless and remote hosts](#headless-and-remote-hosts).
-- **`authenticated: false`, or writes landing on the wrong account** — `tg auth status` and `tg auth list` in the same shell; log in there, or pass `--account`.
+- **`authenticated: false`, or writes landing on the wrong account** — `tg auth status` and `tg auth list` in the same shell; log in there, or pass `--account`. Edits to an issue or PR also need the account that authored it.
+- **A write that reported success but reads back missing, or `attestations` errors on a later write** — the knot accepted the record and attestation is still pending: `tg auth attestations list`, then `tg auth attestations retry`. Do not repeat the original write.
+- **A workflow stuck `blocked`, or `pipeline logs` exiting non-zero on a failed run** — blocked workflows wait for `tg pipeline approve <id>`; the non-zero exit is the pipeline's own failure, not a `tg` bug.
 - **`tg repo delete` refuses to run** — it requires `--yes`, which is the prompt's job to ask for, not the agent's.
 
 ## Credits
 
-Inspired by [alyraffauf/tg `SKILL.md`](https://github.com/alyraffauf/tg/blob/main/SKILL.md) (GPL-3.0) — its command recipes and patch-and-round PR model carried over; rewritten in this package's house style with explicit repository targeting, record-key addressing, non-interactive and output-projection habits, the DID-remote inference failure, and approval before writes.
+Inspired by [alyraffauf/tg `SKILL.md`](https://github.com/alyraffauf/tg/blob/main/SKILL.md) (GPL-3.0) — its command recipes and published-commit round model carried over; rewritten in this package's house style with explicit repository targeting, record-key addressing, CID-guarded writes, non-interactive and output-projection habits, label handling, and approval before writes.
