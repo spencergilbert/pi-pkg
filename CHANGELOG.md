@@ -4,7 +4,11 @@ All notable changes to pi-pkg are documented here. Versions match the Git tags.
 
 ## Unreleased
 
+## 0.2.0
+
 * Added the `review-loop` extension: `/review-loop` runs a review-feedback loop over the changes since a baseline, hands actionable findings to the coding agent, and re-reviews the delta until the readiness gate holds, a decision is owed, or the round budget is spent. Reviewers report findings through a tool call, so findings carry ids across rounds; `--model` and `--thinking` review under a different model that is restored when the round ends; project guidance is read from the nearest `REVIEW.md`.
+* The `plan-audit` skill refreshes its shipped Go-tier limits, new plans and promos, free SKUs, and intelligence snapshot, and now reports usage it cannot price and pools it divides by an assumed limit instead of folding both into a $0.00 row. Reference data carries a `refresh` block so staleness is visible.
+* The `tangled` skill tracks `tg` 0.9.0: a pull request round names a published commit range rather than a patch of local commits, merges rebase those commits and complete the ticket, and the skill documents issue and PR labels, `--expected-cid`, pipeline approve/retry/cancel/trigger, pending attestations, and `--foster-knot`.
 
 ## 0.1.1
 
