@@ -4,6 +4,10 @@ All notable changes to pi-pkg are documented here. Versions match the Git tags.
 
 ## Unreleased
 
+## 0.3.0
+
+* Added the `lemonade-classifiers` extension, which registers the System One decision models a Lemonade server answers on `/v1/systemone` as codemode classifiers. Models are discovered from `GET <baseUrl>/models` by their `systemone` label, classification is delegated to Pi's built-in `typesafe-system-one` transport, and an unreachable or model-less server registers nothing rather than failing at startup. Configure with `LEMONADE_BASE_URL` and `LEMONADE_API_KEY`.
+
 ## 0.2.0
 
 * Added the `review-loop` extension: `/review-loop` runs a review-feedback loop over the changes since a baseline, hands actionable findings to the coding agent, and re-reviews the delta until the readiness gate holds, a decision is owed, or the round budget is spent. Reviewers report findings through a tool call, so findings carry ids across rounds; `--model` and `--thinking` review under a different model that is restored when the round ends; project guidance is read from the nearest `REVIEW.md`.
