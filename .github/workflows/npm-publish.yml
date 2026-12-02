@@ -32,7 +32,12 @@ jobs:
         uses: actions/setup-node@v7
         with:
           node-version: 24
-          registry-url: 'https://registry.npmjs.org'
+          # No `registry-url`: it exists to pair with a token, and this job has none.
+          # Trusted publishing authenticates over OIDC against the default
+          # registry, while `registry-url` without `NODE_AUTH_TOKEN` writes an
+          # `_authToken=${NODE_AUTH_TOKEN}` line that authenticates nothing and
+          # turns any authenticated request into a confusing E401.
+          #
           # Releases must not restore a cached dependency tree: staged artifacts
           # are built from `npm ci` against the committed lockfile, and caching
           # would let a stale or poisoned entry into an approved release.
@@ -82,27 +87,59 @@ jobs:
           set -euo pipefail
           version="$(node -p "require('./package.json').version")"
           spec="@brainrot.xyz/pi-pkg@$version"
+          log="$RUNNER_TEMP/stage.log"
 
-          if npm view "$spec" version >/dev/null 2>&1; then
-            echo "Version $version is already published; nothing to do."
-            exit 0
-          fi
+          summary() {
+            {
+              echo "### $1"
+              echo
+              shift
+              printf '%s\n' "$@"
+            } >> "$GITHUB_STEP_SUMMARY"
+          }
 
-          if npm stage list "@brainrot.xyz/pi-pkg" --json | grep -q "$version"; then
-            echo "Version $version is already staged; approve it with \`npm stage approve <stage-id>\`."
-            exit 0
-          fi
-
-          npm stage publish --provenance --access public
-
-          {
-            echo "### Staged \`$version\`"
-            echo
-            echo "Nothing is public yet. Review and approve with 2FA:"
-            echo
+          approve_hint() {
             echo '```bash'
             echo "npm stage list @brainrot.xyz/pi-pkg"
             echo "npm stage view <stage-id>"
             echo "npm stage approve <stage-id>"
             echo '```'
-          } >> "$GITHUB_STEP_SUMMARY"
+          }
+
+          # Anonymous packument read: a published version resolves, an unpublished
+          # one 404s. Any other outcome (auth, network, rate limit) is a real
+          # failure, and staging something we could not check is worse than not
+          # staging, so abort instead of guessing.
+          if npm view "$spec" version >/dev/null 2>"$log"; then
+            echo "Version $version is already published; nothing to do."
+            exit 0
+          fi
+          if ! grep -q 'E404' "$log"; then
+            cat "$log" >&2
+            echo "::error::Could not check whether $spec is published; refusing to stage blind."
+            exit 1
+          fi
+
+          # A staged but unapproved version cannot be listed from here: `npm stage
+          # list` uses the authenticated stage API, and OIDC trust tokens may only
+          # run `stage publish`. The registry still enforces one version per
+          # semver, staged or published, so a duplicate comes back as a rejection
+          # from the publish itself -- which is what marks the version as waiting
+          # for approval, and what keeps re-pushing a tag harmless.
+          if ! npm stage publish --provenance --access public 2>&1 | tee "$log"; then
+            if grep -qE 'E409|staged version|Cannot publish over the previously published versions' "$log"; then
+              mapfile -t hint < <(approve_hint)
+              summary "\`$version\` already exists, nothing was staged" \
+                "It is staged, or published, and no new release was staged. If it is staged, review and approve it with 2FA:" \
+                "" \
+                "${hint[@]}"
+              exit 0
+            fi
+            exit 1
+          fi
+
+          mapfile -t hint < <(approve_hint)
+          summary "Staged \`$version\`" \
+            "Nothing is public yet. Review and approve with 2FA:" \
+            "" \
+            "${hint[@]}"

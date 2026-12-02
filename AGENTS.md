@@ -126,8 +126,12 @@ To release:
    `npm stage view <stage-id>`, `npm stage download <stage-id>`, then
    `npm stage approve <stage-id>`.
 
-A version already on the registry, or already staged, is skipped, so re-pushing
-a tag is safe.
+A version already on the registry is skipped, so re-pushing a tag is safe. A
+version that is staged but not yet approved cannot be listed from CI — `npm
+stage list` needs a long-lived token, and OIDC trust tokens may only run `npm
+stage publish` — so the workflow reads the registry's duplicate-version
+rejection instead: nothing new is staged, and the run says the version is
+waiting for approval.
 
 ## Pi documentation
 

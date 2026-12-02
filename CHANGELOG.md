@@ -4,6 +4,8 @@ All notable changes to pi-pkg are documented here. Versions match the Git tags.
 
 ## Unreleased
 
+* The release workflow no longer calls `npm stage list`, which OIDC trust tokens are not allowed to run and which failed behind a swallowed `E401`. An already-published version is still skipped from the anonymous packument read, that read now aborts instead of reading any failure as "unpublished", and an already-staged version is recognised from the registry's duplicate-version rejection. Package contents are unchanged from 0.3.0.
+
 ## 0.3.0
 
 * Added the `lemonade-classifiers` extension, which registers the System One decision models a Lemonade server answers on `/v1/systemone` as codemode classifiers. Models are discovered from `GET <baseUrl>/models` by their `systemone` label, classification is delegated to Pi's built-in `typesafe-system-one` transport, and an unreachable or model-less server registers nothing rather than failing at startup. Configure with `LEMONADE_BASE_URL` and `LEMONADE_API_KEY`.
