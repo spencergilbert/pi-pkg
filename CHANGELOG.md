@@ -4,8 +4,10 @@ All notable changes to pi-pkg are documented here. Versions match the Git tags.
 
 ## Unreleased
 
+## 0.4.0
+
 * Removed the `review-loop` extension (added in 0.2.0) and the `report_review_findings` tool it registered. Review state surfaced in sessions with no round running, and agents reached for the findings tool when nothing was reviewing them.
-* The release workflow no longer calls `npm stage list`, which OIDC trust tokens are not allowed to run and which failed behind a swallowed `E401`. An already-published version is still skipped from the anonymous packument read, that read now aborts instead of reading any failure as "unpublished", and an already-staged version is recognised from the registry's duplicate-version rejection. Package contents are unchanged from 0.3.0.
+* The release workflow no longer calls `npm stage list`, which OIDC trust tokens are not allowed to run and which failed behind a swallowed `E401`. An already-published version is still skipped from the anonymous packument read, that read now aborts instead of reading any failure as "unpublished", and an already-staged version is recognised from the registry's duplicate-version rejection.
 
 ## 0.3.0
 
