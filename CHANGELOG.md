@@ -4,6 +4,8 @@ All notable changes to pi-pkg are documented here. Versions match the Git tags.
 
 ## Unreleased
 
+* Added the `checkpoint` extension: snapshots the working copy at the start of each prompt's first turn and restores file contents when navigating via `/tree`. Snapshots persist as `checkpoint` session entries (keyed to the user entry that started the turn), are labeled `jj:<change-short>` for navigation, and are restored with `jj restore --from <commit_id>`; restores are file-only, recorded as `checkpoint-restore` session entries, and the navigation is cancelled if a restore fails.
+
 ## 0.4.0
 
 * Removed the `review-loop` extension (added in 0.2.0) and the `report_review_findings` tool it registered. Review state surfaced in sessions with no round running, and agents reached for the findings tool when nothing was reviewing them.

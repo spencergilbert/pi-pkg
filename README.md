@@ -7,6 +7,7 @@ Personal [Pi](https://pi.dev) package — extensions, skills, prompts, and theme
 - [goal.ts](./extensions/goal.ts) - long-running objective mode with automatic continuation.
 - [lemonade-classifiers.ts](./extensions/lemonade-classifiers.ts) - registers a Lemonade server's System One decision models as codemode classifiers.
 - [notify.ts](./extensions/notify.ts) - sends a native terminal notification (OSC 777) when Pi finishes and is waiting for input.
+- [checkpoint.ts](./extensions/checkpoint.ts) - snapshots the working copy at the start of each prompt and restores file contents on /tree navigation.
 
 ## Prompts
 
