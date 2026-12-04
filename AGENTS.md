@@ -100,7 +100,7 @@ against, and CI installs from it with `npm ci`. Pi's standalone binary ships no
 itself updates, run `npm update` (`npm install` alone respects the lockfile and
 stays stale) and commit the lockfile together with a passing typecheck.
 
-## CI and releases
+## CI
 
 Pipelines run on `spindle.tangled.sh`, which is already selected for this
 repository:
@@ -110,28 +110,16 @@ repository:
 - `.tangled/workflows/canary.yml` — weekly `npm update` plus typecheck against
   the newest Pi release. Green means the lockfile can move; red means a Pi
   release broke the extension API, so fix the extensions before upgrading.
-- `.github/workflows/npm-publish.yml` — stages a release on bare-semver tags
-  from the GitHub mirror, with provenance and no token.
 
-The trusted publisher on npmjs.com (`@brainrot.xyz/pi-pkg` →
-`spencergilbert/pi-pkg`, workflow `npm-publish.yml`) allows only
-`npm stage publish`: nothing reaches the registry from CI until a maintainer
-approves it with 2FA.
+## Distribution
 
-To release:
+The package is consumed from this repository — a local path, or a git source
+pointing at it — not from a registry. `package.json` is `private`, and there is
+no publish workflow: do not publish it to npm.
 
-1. `npm version <level> --no-git-tag-version`, update `CHANGELOG.md`, commit.
-2. `git tag -a <version> -m <version>`, then push `main` and the tag.
-3. The tag workflow stages the version and prints the review commands: `npm stage list @brainrot.xyz/pi-pkg`,
-   `npm stage view <stage-id>`, `npm stage download <stage-id>`, then
-   `npm stage approve <stage-id>`.
-
-A version already on the registry is skipped, so re-pushing a tag is safe. A
-version that is staged but not yet approved cannot be listed from CI — `npm
-stage list` needs a long-lived token, and OIDC trust tokens may only run `npm
-stage publish` — so the workflow reads the registry's duplicate-version
-rejection instead: nothing new is staged, and the run says the version is
-waiting for approval.
+`version` and `CHANGELOG.md` still matter because Pi shows a package's changelog
+when its `version` field increases, so bump both together when a change should
+surface in Pi's update notes.
 
 ## Pi documentation
 

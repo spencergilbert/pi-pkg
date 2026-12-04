@@ -4,6 +4,7 @@ All notable changes to pi-pkg are documented here. Versions match the Git tags.
 
 ## Unreleased
 
+* Stopped publishing to npm: the tag-triggered staging workflow and the trusted-publisher release steps are gone, and `package.json` is `private`. Pi consumes the package from a local path or git source; `version` and `CHANGELOG.md` remain the update signal.
 * The `tangled` skill tracks `tg` 0.10.0: `tg pr mark-merged` records a merge performed outside `tg`, listings no longer default to open tickets, `pipeline status` (not `pipeline logs`) is the pass/fail signal, and expired sessions are documented. It is rewritten from the CLI's own help and source instead of the upstream GPL-3.0 skill, so its credit sentence and `NOTICE` entry are gone.
 * Removed the `lemonade-classifiers` extension (added in 0.3.0); codemode's classifiers come from built-in providers again.
 * Moved the `plan-audit` skill out of the package; it now lives in the dotfiles repo as a project-local skill.
