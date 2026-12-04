@@ -4,6 +4,7 @@ All notable changes to pi-pkg are documented here. Versions match the Git tags.
 
 ## Unreleased
 
+* Removed the `lemonade-classifiers` extension (added in 0.3.0); codemode's classifiers come from built-in providers again.
 * Moved the `plan-audit` skill out of the package; it now lives in the dotfiles repo as a project-local skill.
 * Added the `checkpoint` extension: snapshots the working copy at the start of each prompt's first turn and restores file contents when navigating via `/tree`. Snapshots persist as `checkpoint` session entries (keyed to the user entry that started the turn), are labeled `jj:<change-short>` for navigation, and are restored with `jj restore --from <commit_id>`; restores are file-only, recorded as `checkpoint-restore` session entries, and the navigation is cancelled if a restore fails.
 
