@@ -8,7 +8,7 @@
  *   node extract.mjs <url> [<url> ...] [--out <file>] [--force]
  *
  * Options:
- *   --out <file>  Write extracted markdown to a file
+ *   --out <file>  Write to a file instead of stdout
  *   --force       Overwrite the output file if it already exists
  *   -h, --help    Show this help
  */
@@ -22,7 +22,7 @@ function usage() {
 	console.log(`Usage: extract.mjs <url> [<url> ...] [--out <file>] [--force]
 
 Options:
-  --out <file>  Write extracted markdown to a file
+  --out <file>  Write to a file instead of stdout
   --force       Overwrite the output file if it already exists
   -h, --help    Show this help`);
 }
@@ -42,7 +42,7 @@ for (let i = 0; i < args.length; i++) {
 		process.exit(0);
 	} else if (a === "--out") {
 		const value = args[++i];
-		if (value === undefined || value.startsWith("--")) fail("Error: expected a value after --out");
+		if (value === undefined || value.startsWith("-")) fail("Error: expected a file path after --out");
 		outFile = value;
 	} else if (a === "--force") {
 		force = true;
@@ -60,6 +60,10 @@ if (urls.length === 0) {
 
 if (urls.length > MAX_URLS) {
 	fail(`Error: at most ${MAX_URLS} URLs per request, got ${urls.length}.`);
+}
+
+if (force && !outFile) {
+	fail("Error: --force only applies with --out <file>.");
 }
 
 // --- validate URLs ---
@@ -93,7 +97,12 @@ const text = await kagiFetch("/extract", {
 }, 60_000);
 
 if (outFile) {
-	writeFileSync(outFile, text, "utf-8");
+	try {
+		writeFileSync(outFile, text, "utf-8");
+	} catch (err) {
+		fail(`Error: cannot write ${outFile}: ${err.message}`);
+	}
 	process.stderr.write(`[Saved to ${outFile}]\n`);
+} else {
+	process.stdout.write(text);
 }
-process.stdout.write(text);

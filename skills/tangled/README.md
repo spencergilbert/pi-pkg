@@ -1,6 +1,6 @@
 # tangled — setup
 
-The `tangled` skill has no scripts of its own; it points the agent at [`tg`](https://github.com/alyraffauf/tg), a command-line client for [Tangled](https://tangled.org), the git forge built on atproto. This file covers installing, logging in, and the configuration knobs worth knowing; `SKILL.md` covers how to drive it, and assumes it already works. Both are written against `tg` 0.9.0.
+The `tangled` skill has no scripts of its own; it points the agent at [`tg`](https://github.com/alyraffauf/tg), a command-line client for [Tangled](https://tangled.org), the git forge built on atproto. This file covers installing, logging in, and the configuration knobs worth knowing; `SKILL.md` covers how to drive it, and assumes it already works. Both are written against `tg` 0.10.0.
 
 ## Install
 
@@ -53,7 +53,7 @@ tg issue create ... --account other.example.com   # one-command override (or TG_
 tg auth logout                                # removes the selected account; --all removes every one
 ```
 
-An issue or PR lives in its author's repo, so only the account that opened it can edit, label, close, or add rounds to it. Those commands do take `-R`, but naming someone else's repository does not grant write access — log in as the author, or the write fails upstream.
+Writes are authorized against the repository, not the ticket: an issue or PR can be edited, labelled, closed, or given a new round by any account that can write to its repository — the owner, or a collaborator its contribution policy admits. Naming someone else's repository with `-R` grants nothing, so switch to an account with rights or the write fails upstream.
 
 ## Configuration
 
@@ -77,7 +77,7 @@ protocol = "ssh"                      # clone URL scheme: ssh or https
 | `ssh-port` | `TG_SSH_PORT` | — |
 | `protocol` | `TG_PROTOCOL` | — |
 
-Leave `knot` unset unless discovery is ambiguous: with no `knot`, `tg repo create` reads the account's knot registrations, verifies them, and needs exactly one to succeed. It errors and lists the candidates when several verify.
+With no `knot` set, `tg repo create` targets `knot1.tangled.sh`. Set `knot` (or pass `--knot`) to provision on another knot, and set `ssh-port` when that host listens elsewhere.
 
 `foster-knot` exists for repositories migrated from the older social model: the appview serves their tickets, but the authoritative record lives on the foster knot that accepted them, so `tg issue view` and `tg pr view` read the body and CID from there when the repository's own knot is not the one holding them. Set it only for such a repository; on a native one it is ignored.
 
@@ -109,11 +109,9 @@ git remote set-url origin https://tangled.org/<repo-did>
 - **A command that never returns** — it is waiting on `$EDITOR` or streaming logs. Pass `--body`/`--body-file`/`--title`, or bound `tg pipeline logs` with `timeout`.
 - **`handle syntax didn't validate via regex`** — handles are domains (`alice.example.com`), never bare names.
 - **Keyring error, or a hang mentioning D-Bus** — no session bus in that shell; see [Headless and remote hosts](#headless-and-remote-hosts).
-- **`authenticated: false`, or writes landing on the wrong account** — `tg auth status` and `tg auth list` in the same shell; log in there, or pass `--account`. Edits to an issue or PR also need the account that authored it.
+- **`authenticated: false`, or writes landing on the wrong account** — `tg auth status` and `tg auth list` in the same shell; log in there, or pass `--account`. Edits to an issue or PR need an account that can write to the repository; being the ticket's author is not enough.
+- **`authenticated: true` with `status: "expired"`** (human output: `! Session expired`) — reads can still succeed, writes cannot. `tg auth login <handle>` renews the session; `tg auth switch` only changes which account is selected.
 - **A write that reported success but reads back missing, or `attestations` errors on a later write** — the knot accepted the record and attestation is still pending: `tg auth attestations list`, then `tg auth attestations retry`. Do not repeat the original write.
-- **A workflow stuck `blocked`, or `pipeline logs` exiting non-zero on a failed run** — blocked workflows wait for `tg pipeline approve <id>`; the non-zero exit is the pipeline's own failure, not a `tg` bug.
+- **A workflow stuck `blocked`** — it waits for `tg pipeline approve <id>`, a human review gate rather than a retry.
+- **A pipeline failed but reading its logs exited 0** — expected: `tg pipeline logs` reports only stream failures. The non-zero exit lives in `tg pipeline status`, which is the pass/fail check.
 - **`tg repo delete` refuses to run** — it requires `--yes`, which is the prompt's job to ask for, not the agent's.
-
-## Credits
-
-Inspired by [alyraffauf/tg `SKILL.md`](https://github.com/alyraffauf/tg/blob/main/SKILL.md) (GPL-3.0) — its command recipes and published-commit round model carried over; rewritten in this package's house style with explicit repository targeting, record-key addressing, CID-guarded writes, non-interactive and output-projection habits, label handling, and approval before writes.

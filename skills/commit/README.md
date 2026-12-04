@@ -1,6 +1,6 @@
 # commit — setup
 
-`SKILL.md` in this directory is the whole skill: instructions, no scripts. It replaces the always-loaded "match the repository's commit style" rule in `AGENTS.md` with text Pi reads only when it is about to commit something.
+`SKILL.md` in this directory is the whole skill: instructions, no scripts. The commit-style rule lives there instead of in always-loaded project instructions, so Pi reads it only when it is about to commit — while still taking `AGENTS.md` (including a `## Commit format` section) as its first source of style.
 
 ## Requirements
 

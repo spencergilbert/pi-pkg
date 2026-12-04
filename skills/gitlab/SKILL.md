@@ -56,7 +56,7 @@ Auto-prepends `/api/v4`, so pass relative paths: `glab api projects/:id/merge_re
 
 1. **Draft it, show it, wait.** Present the payload formatted for reading: title on its own line, body as rendered markdown (fenced only if the body itself contains fences), then one line each for labels, assignee, reviewer, and target branch. Stop there; run the create command only after an explicit yes, applying edits first.
 2. **Check the project's own templates** — `.gitlab/issue_templates/` and `.gitlab/merge_request_templates/` — and offer `--template <name>` rather than a blank body.
-3. **Create MRs as drafts.** Default to `glab mr create --draft`, which lets the user review the MR before anyone is pinged; request reviewers when it goes ready (`glab mr update <iid> -r`, which also flips draft off), never at creation. Make sure the branch exists on the remote — `--push` pushes it for you, and `-f/--fill` takes title and body from the commits and pushes too.
+3. **Create MRs as drafts.** Default to `glab mr create --draft`, which lets the user review the MR before anyone is pinged; request reviewers when it goes ready (`glab mr update <iid> --ready --reviewer <user>`, which flips draft off), never at creation. Make sure the branch exists on the remote — `--push` pushes it for you, and `-f/--fill` takes title and body from the commits and pushes too.
 
 ## CI
 

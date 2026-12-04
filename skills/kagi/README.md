@@ -17,7 +17,7 @@ scripts/extract.mjs https://a.com --out article.md # Write to file
 scripts/extract.mjs https://a.com --out article.md --force  # Overwrite existing
 ```
 
-`search.mjs` takes `-n <num>` (1–1024, default: 10), `--time day|week|month`, and `-h/--help`. `extract.mjs` takes up to 10 HTTPS URLs, `--out <file>` (refuses to overwrite unless `--force` is given), and `-h/--help`. Both request `format: "markdown"` and pass the response through to stdout.
+`search.mjs` takes `-n <num>` (1–1024, default: 10), `--time day|week|month`, and `-h/--help`. `extract.mjs` takes up to 10 HTTPS URLs, `--out <file>` (writes to the file instead of stdout, and refuses to overwrite unless `--force` is given), and `-h/--help`. Both request `format: "markdown"`.
 
 ## Setup
 
@@ -107,4 +107,4 @@ security delete-generic-password -s kagi -a api_key # macOS
 
 ## Credits
 
-Inspired by [badlogic/pi-skills `brave-search/search.js`](https://github.com/badlogic/pi-skills/blob/main/brave-search/search.js) (MIT, Copyright (c) 2024 Mario Zechner) — same single-file CLI shape, rewritten against the Kagi Universal Search API (v1) with OS-keyring key lookup instead of an environment variable.
+Inspired by [badlogic/pi-skills `brave-search/search.js`](https://github.com/badlogic/pi-skills/blob/main/brave-search/search.js) (MIT, Copyright (c) 2024 Mario Zechner) — the original single-file CLI shape grew into this four-file layout (`search`, `extract`, a shared request helper, and keyring lookup) and was rewritten against the Kagi Universal Search API (v1) with OS-keyring key lookup instead of an environment variable.

@@ -1,139 +1,140 @@
 ---
 name: tangled
-description: Interact with Tangled through the `tg` CLI — repositories, issues, pull requests and their labels, CI pipelines, SSH keys, and strings. Use for any tangled.org task; `tg` is authenticated, resolves the repository from `origin` or an explicit handle/repo, and returns structured JSON.
-compatibility: Requires the `tg` CLI installed and logged in (`tg auth status`). Setup is documented in README.md in this directory; the surface below is `tg` 0.9.0.
+description: Interact with Tangled through the `tg` CLI — repositories, issues, pull requests, CI pipelines, labels, SSH keys, and strings. Use for any tangled.org task; `tg` is authenticated, resolves the repository from the checkout or an explicit handle/repo, and returns structured JSON.
+compatibility: Requires the `tg` CLI installed and logged in (`tg auth status`). Setup is documented in README.md in this directory; this page describes `tg` 0.10.0.
 ---
 
 # Tangled
 
-Use `tg` for Tangled work, not `curl` against `api.tangled.org`. It holds your atproto session, resolves the repository from the checkout or an explicit `handle/repo`, and renders its own output.
+Use `tg` for Tangled work, not `curl` against `api.tangled.org`. It holds the atproto session, resolves the repository, and renders or serializes the result. `tg <command> --help` lists every flag, and the Nix package also installs per-command man pages (`man tg-pr-create`); read them after an upgrade, because the CLI moves quickly.
 
-```bash
-tg repo ...  tg issue ...  tg pr ...  tg pipeline ...  tg ssh-key ...  tg string ...
-```
+## The model
 
-`tg <command> --help` is the source of truth for flags, and the Nix package also installs per-command man pages (`man tg-pr-create`). Read them instead of guessing, and re-read them after an update: `tg` has moved fast — PRs stopped being local patches in 0.8.0, and labels and `--expected-cid` arrived in 0.9.0.
+Tangled is a git forge built on atproto, and four things follow from that:
 
-Tangled is not GitHub on another domain: a repository belongs to an atproto account whose handle is a domain (`alice.example.com`), lives on a host called a *knot*, and is addressed as `handle/repo`. Issues and PRs are records keyed by an `at://` record key — a TID like `3myiljypb3k22`, or a short number like `12` on repositories imported from elsewhere. Both are only keys; nothing routes by number.
+- **A repository belongs to an account and lives on a knot.** The handle is a domain (`alice.example.com`), never a bare name, and the repository is addressed as `handle/repo`. The knot is the host that stores it; resolve it only when you need to pin one.
+- **Issues and pull requests are tickets keyed by a record key.** The key is the last segment of the `at://` URI (`.../org.tangled.track.ticket/3myiljypb3k22`), or a short number such as `4891` on imported repositories. There is no `#123`, and listing commands print the key in their `RKEY` column.
+- **A pull request is a series of rounds, not a branch.** A round points at a published commit range on the source branch. Pushing commits and running `tg pr update` appends a round; merging replays that round's commits, so the branch tip never has to be force-pushed.
+- **Labels are repository-wide definitions.** They are shared by issues and PRs, applied by exact name, and created only in the web UI.
 
 ## Habits that matter
 
-- **Let `tg` infer the repository, and name it when the target is not `origin`.** Commands read every remote with `origin` first, accept both `handle/repo` and repository-DID (`git@tangled.org:did:plc:...`) URLs, and verify a custom knot host against the repository record. So a checkout usually needs no repository argument. Pass one anyway when `origin` is a fork, when there is no Tangled remote, or when several remotes compete: `[handle/repo]` positionally on listing commands, `-R/--repo handle/repo` on record and CI commands.
-- **Address issues and PRs by record key.** The key is the last segment of the `at://` URI (`.../org.tangled.track.ticket/3myiljypb3k22`) and the `RKEY` column of `tg pr list`. There is no `#123` and no `tg issue 123`.
-- **Project the output.** `--json` wraps most lists in `{"items": [...]}` — the exception is `tg pipeline list`, which prints a bare array — and a single record is the domain object (`rkey`, `title`, `state`, `body`, `cid`, `author.handle`, `sourceBranch`, `targetBranch`, `labels`, `commentCount`, `updatedAt`). Bound listings with `--limit` (positive), filter with `--state` (issues `open|closed|completed`, PRs `open|closed|merged`), `--author`, and `--label` (repeatable; every one must match), and order with `--order asc|desc`. Listings default to open records.
-- **Hold the `cid` while you decide.** `view --json` includes the record CID, and every write is conditional on the CID it reads just before writing. Passing the CID you read as `--expected-cid` to `issue|pr edit`, `issue|pr close`, or `pr reopen` also fails when the record moved in the meantime, instead of silently overwriting a decision someone made after you read it.
-- **Never let `tg` open an editor.** Without `--body`/`--body-file` — or without a title, for `issue create` and `pr create` — it launches `$EDITOR` and waits, which in an agent session means a hidden editor or a hung command. Always pass the text.
-- **`--body-file` takes a path, not stdin.** `--body-file -` reads a file literally named `-`, and `-b`/`-F` are mutually exclusive. Only `tg string create` treats `-` as standard input.
-- **Use a full handle.** Bare names fail (`handle syntax didn't validate via regex`): handles are domains, so `tg repo list alice` errors where `tg repo list alice.example.com` works.
-- **Confirm before writing.** Issue and PR creation, comments, edits, closes, merges, pipeline approvals, retries, triggers, `repo create --push`, `repo delete --yes`, and SSH-key changes publish or destroy under the user's account; state the exact target and get a yes first, especially on repositories the user does not own.
+- **Let `tg` infer the repository, naming it when inference is wrong.** It scans the git remotes with `origin` first, then the current branch's remote settings, and verifies a custom knot host against the repository record before trusting it. Pass `[handle/repo]` positionally where a listing or `status` command takes it, and `-R/--repo` on record and pipeline commands. Name the repository when `origin` is a fork, when the checkout has no Tangled remote, or when several remotes compete.
+- **Address tickets by record key**, exactly as `list` or the `at://` URI gave it.
+- **Project the output.** `--json` is a global flag. Listings wrap rows in `{"items": [...]}` except `tg pipeline list`, which prints a bare array; `view` commands print one object. Listing rows include `commentCount` and, when set, `updatedAt`; single-record views include neither. Bound with `--limit`, filter with `--state` (issues `open|closed|completed`, PRs `open|closed|merged`), `--author`, and `--label` (repeatable; every one must match), and sort with `--order asc|desc`. With no `--state`, a listing returns tickets in every state, not just open ones.
+- **Pin the read you act on with `--expected-cid`.** `view --json` returns `cid`, and passing it to `issue|pr edit`, `issue|pr close`, `pr reopen`, or `pr mark-merged` makes the write fail if the record moved in between. Re-read and re-apply on that failure; never retry blind.
+- **Never let `tg` open an editor.** On every create and comment command, omitting the body flags — `--title`/`-t`, `-b/--body`, `-F/--body-file` — launches `$EDITOR` and waits, which in an agent session means a hung command; `issue create` also requires its title positionally. Always pass the text.
+- **`--body-file` takes a path, not stdin.** `-` is a literal filename, and `-b` with `-F` is rejected. `tg string create` is the one place where `-` means standard input.
+- **Handles must be domains.** `alice` fails validation; `alice.example.com` resolves.
+- **Confirm before writing.** Creating and commenting, editing, closing, merging, reopening, triggering or retrying pipelines, creating or deleting repositories, and changing SSH keys all publish or destroy state under the user's account. Show the exact target and payload and get a yes first, especially on a repository the user does not own.
 
 ## Auth
 
 ```bash
-tg auth status --json       # {"authenticated":true,"status":"active","handle":...}
-tg auth list                # every stored account and how it logged in
-tg auth switch <handle>     # change the default
-tg auth login <handle>      # OAuth in a browser, or an app password for headless use
-tg auth attestations list   # claims saved locally when a knot write went unconfirmed
-tg auth attestations retry  # publish them once the session or network recovers
+tg auth status --json        # {"authenticated":true,"status":"active"|"expired"|"unknown","handle":...}
+tg auth list                 # every stored account and how it logged in
+tg auth switch <handle>      # change the default account
+tg auth login <handle>       # OAuth in a browser, or an app password for headless use
+tg auth attestations list    # claims saved locally when a write went unconfirmed
+tg auth attestations retry   # publish them once the session or network recovers
 ```
 
-Pass `--account <handle-or-did>` (or `TG_ACCOUNT`) to use a non-default account for one command without switching the default. Never print `tg auth token`. HTTPS pushes use `tg auth git-credential` as a Git credential helper, which mints a short-lived knot token and stores nothing.
+`--account <handle-or-did>` (or `TG_ACCOUNT`) uses a non-default account for one command without switching the default. Never print `tg auth token`. For HTTPS pushes, `tg auth git-credential` acts as a Git credential helper that mints a short-lived knot token and stores nothing.
 
-A write is two-phase: the knot accepts the record, then `tg` attests it to the account's repo. When attestation fails the change is still live and appears under `tg auth attestations list` — retry it there instead of repeating the write, which would create a second record.
+A session can report `authenticated: true` with `status: "expired"`: reads may still work, but writes fail until `tg auth login <handle>` renews it. Writes are two-phase — the knot accepts the record, then `tg` attests it to the account's repository. A pending attestation still means the change is live and the write result carries a warning: finish it with `tg auth attestations retry` rather than repeating the write, which would create a second record.
 
 ## Issues
 
 ```bash
-tg issue list spencergilbert.dev/website --state open --json
-tg issue view <key> -R spencergilbert.dev/website --json
+tg issue list handle/repo --state open --json
+tg issue view <key> -R handle/repo --json
 tg issue create 'Title' --body-file /tmp/issue.md -R handle/repo
-tg issue comment <key> --body 'Reproduced on Linux.' -R handle/repo
-tg issue edit <key> --title '...' --body '...' --add-label bug -R handle/repo
+tg issue comment <key> --body 'Confirmed on Linux 6.12.' -R handle/repo
+tg issue edit <key> --title '...' --add-label bug -R handle/repo
 tg issue close <key> --expected-cid <cid> -R handle/repo
 tg issue reopen <key> -R handle/repo
 ```
 
-`create` takes the title as a positional argument and refuses a body without one; comments, edits, closes, and reopens take the key first. All of them take `-R`, but the record lives in the author's repo, so only the account that opened the issue can change it — log in as that account rather than retrying.
+`create` takes the title positionally and rejects a body without one. Comments, edits, state changes, and reopens take the key first. Writes are authorized against the repository, so the active session must be able to write to it — the owner, or a collaborator its contribution policy admits. Having filed a ticket does not grant edit rights.
 
 ## Labels
 
-Labels are repository-wide definitions, shared by issues and PRs, and applied by exact name.
+A label name must match exactly one repository definition, and `tg` applies it to issues and PRs alike.
 
 ```bash
-tg repo view handle/repo --json                       # the definitions are in labels[]
+tg repo view handle/repo --json                                  # definitions are in labels[]
 tg issue edit <key> --add-label documentation -R handle/repo
 tg pr list handle/repo --label documentation --label duplicate   # both required
 ```
 
-- A name must match exactly one definition: `unknown label "bug"` means no definition exists, and duplicate definitions make the edit ambiguous.
-- `tg` cannot create or delete definitions — that is the web UI — so applying an undeclared label always fails. `tg repo edit --add-label` is not this: it writes repository topics.
-- Deleting a definition leaves the applied references dangling; `tg` warns when it renders them.
+`unknown label "bug"` means no definition exists; duplicate definitions make a name ambiguous. `tg` cannot create or delete definitions — that is the web UI — and `tg repo edit --add-label` is not this: it writes repository *topics*. Deleting a definition leaves applied references dangling, and a viewed ticket shows them with an empty name.
 
-## Pull requests submit published commits
+## Pull requests
 
-`tg pr create` records a patch round for a **published commit range**. The source branch has to be pushed to its Tangled repository and visible in the Git mirror, with its tip equal to your local head; `tg` never pushes for you. Everything else about PRs follows from that: what lands on merge is those commits, and a round is only a frozen pointer to two commit OIDs.
+`tg pr create` records a round for a **published commit range**: the source branch must already be pushed to its Tangled repository, with its tip equal to the local head. `tg` never pushes.
 
 ```bash
 git switch -c fix-clone-failure
 git commit -am "Fix clone failure"
 git push -u origin fix-clone-failure                    # wait for the mirror, then:
-tg pr create -t 'Fix clone failure' -F /tmp/pr.md       # title always; body flag is one of -b/-F
+tg pr create -t 'Fix clone failure' -F /tmp/pr.md
 ```
 
-- **The base is a branch name, resolved to its published tip**, defaulting to `origin`'s default branch. Fetch before creating, or `tg` errors that the local base cannot provide the published commit. Fork PRs need `-R <target>`, `--source-repo <fork>`, and an explicit `-B upstream/main`; there is no default across repositories.
-- **`-H/--head` selects the source branch**; the default is the one checked out.
-- **Rounds replace force pushing.** `tg pr update <key>` appends a new immutable round from the PR's recorded source branch, read at its published tip, so push the new commits and leave the branch pointing at them. Rewriting history is allowed as long as the branch ends up published at the new tip, but review written against an earlier round stops lining up — once someone has read the PR, add commits instead of amending.
-- **Read before touching.** `tg pr view <key> -R ... --json` gives state, body, CID, labels, and the branch pair; `tg pr diff <key> -R ...` prints the latest round as a Unix patch. Neither shows comments: `tg` exposes `commentCount` in listings and no way to list comments, reviews, or approvals. Read the discussion with `tg browse handle/repo` and answer with `tg pr comment <key> -b '...' -R ...`.
-- **Check out a round from the target's checkout:** `tg pr checkout <key> -R ...` applies the latest patch onto `pr-<key>` (`-b <name>` to rename, `-f` to reset an existing branch). It refuses when the current repository is not the PR's target.
-- **Merge with `tg pr merge <key> -R ...`.** The knot rebases the latest round's commits onto the target branch, so the source commit messages are what land — not the PR title — and then the ticket is marked `completed`. There is no squash, no merge-commit choice, and no undo; `tg` warns if the code merged but the ticket state did not.
-- **`completed` is terminal.** A merged PR cannot be closed, reopened, or merged again, and `pr close` refuses it.
+- **The base is a branch name resolved to its published tip**, defaulting to `origin`'s default branch. Fetch first, or `tg` reports that the local base cannot provide the published commit. A fork PR needs all three of `-R <target>`, `--source-repo <fork>`, and `-B <target remote branch>`.
+- **`-H/--head` selects the source branch**; the default is the checked-out branch.
+- **`tg pr update <key>` appends a new immutable round** from the recorded source branch at its published tip. Push the commits and leave the branch pointing at them. Rewriting history is allowed, but review written against an earlier round stops lining up — once someone has read the PR, add commits instead of amending.
+- **Read before touching.** `tg pr view <key> -R ... --json` gives state, body, CID, labels, and the branch pair; `tg pr diff <key> -R ...` prints the latest round as a Unix patch. Listings show a ticket's comment count, but `tg` has no command to read comments, reviews, or approvals: open the discussion with `tg browse handle/repo` and answer with `tg pr comment <key> -b '...' -R ...`.
+- **Check out a round from a checkout of the target repository:** `tg pr checkout <key> -R ...` applies the latest patch onto `pr-<key>` (`-b <name>` renames it, `-f` resets an existing branch). It refuses when the current repository is not the PR's target.
+- **`tg pr merge <key> -R ...` rebases the latest round onto the target branch**, so the source commit messages are what land — not the PR title — and the ticket then becomes `completed`. There is no squash, no merge-commit option, and no undo; `tg` warns if the code merged but the ticket state did not.
+- **`tg pr mark-merged <key> --expected-cid <cid>` records a merge done elsewhere** — a web merge or a direct push. It changes only the ticket status; it never touches git.
+- **`completed` is terminal.** A merged PR cannot be closed, reopened, or merged again, and `pr close` refuses it. Merge only an open PR, and note that merging re-reads the latest round: if someone else may have pushed since you read, re-check `view` and `diff` immediately before merging.
 
 ## Presenting issues and PRs before submitting
 
 `tg issue create` and `tg pr create` publish under the user's name the moment they run, so neither is part of "just do it" — they follow the same approval as a merge.
 
 1. **Draft it, show it, wait.** Present the payload formatted for reading: the title on its own line, the body as rendered markdown (a fenced block only if the body itself contains fences), then one line each for the target repository and, for a PR, the `source → target` branches and how far the source is ahead. Stop there; run the create command only after an explicit yes, applying edits first.
-2. **Write the body to a temp file** and pass `--body-file`, which keeps fences, backticks, and long text out of the shell quoting.
-3. **Know what Tangled does not have.** No assignees, no milestones, no review requests, no draft flag, no approvals. Labels exist, but only from the repository's own definitions, and `tg` cannot create them. Rendering a GitHub-shaped template into a Tangled issue is worse than a plain title and body.
+2. **Write the body to a temp file** and pass `--body-file`, which keeps fences, backticks, and long text out of shell quoting.
+3. **Know what Tangled does not have.** No assignees, milestones, review requests, draft flag, or approvals. Labels exist, but only from the repository's own definitions, and `tg` cannot create them. Rendering a GitHub-shaped template into a Tangled issue is worse than a plain title and body.
 
 ## CI
 
-Tangled runs CI from `.tangled/workflows/*.yml` on a *spindle*; a pipeline is one commit's set of workflow runs.
+CI runs from `.tangled/workflows/*.yml` on a *spindle*; a pipeline is one commit's set of workflow runs.
 
 ```bash
-tg repo view handle/repo --json          # repo record folded with the latest pipeline
-tg pipeline list handle/repo             # ID, commit, trigger, status per pipeline (JSON is a bare array)
-tg pipeline status handle/repo --json    # latest default-branch pipeline, with workflows[]
-tg pipeline view <id> -R handle/repo     # one pipeline; the failure error per workflow
-tg pipeline logs [<id>] -R handle/repo -w build.yml   # omit the ID for the latest pipeline
+tg repo view handle/repo --json          # repository record folded with its latest pipeline
+tg pipeline list handle/repo             # every pipeline; JSON is a bare array
+tg pipeline status handle/repo --json    # default branch's latest pipeline, with workflows[]
+tg pipeline view <id> -R handle/repo     # one pipeline, including each workflow's error
+tg pipeline logs [<id>] -R handle/repo -w build.yml
 tg pipeline trigger <revision> -R handle/repo -w build.yml
 tg pipeline retry <id> -R handle/repo
 tg pipeline cancel <id> -R handle/repo
 tg pipeline approve <id> -R handle/repo  # release workflows a policy held back
 ```
 
-- **`logs` streams until the pipeline finishes** and exits non-zero when a workflow failed — including when the connection drops mid-stream — so run it under a timeout. With `--json` it emits one event per line (`{"type":"control",...}` / `{"type":"data",...}`), not a single document. Run `view` first to learn the workflow IDs for `-w`.
-- **`trigger` takes a branch or a full commit SHA** — a SHA works outside a checkout — and `retry` starts a new pipeline from the original's stored spec. `cancel` only touches workflows that are pending, running, or blocked.
-- **Blocked workflows need `approve`**, which reads as a human review of what the pipeline will run; review the source before approving.
-- **`trigger`, `retry`, `cancel`, and `approve` all change CI for the repository**, so they follow the same approval as a merge. `list`, `status`, `view`, and `logs` are read-only.
+- **`status` is the pass/fail check:** it exits non-zero when a workflow failed and still prints the pipeline. `view` adds per-workflow detail, `logs` the output.
+- **`logs` streams until the pipeline finishes**, and exits non-zero only when the stream or a write fails — not when a workflow fails. Run it under a timeout and take the outcome from `status` or `view`. With `--json` it writes one JSON object per line (`{"type":"control",...}` / `{"type":"data",...}`) rather than a single document; run `view` first to learn the workflow IDs for `-w`.
+- **`trigger` takes a branch or a full commit SHA** (a SHA works outside a checkout). `retry` starts a new pipeline from the original's stored spec, and a blocked pipeline needs `approve` first. `cancel` touches only blocked, pending, and running workflows.
+- **`approve` reads as a human review of what the pipeline will run**, so review the source before approving.
+- **`trigger`, `retry`, `cancel`, and `approve` change CI for the repository** and follow the same approval as a merge. `list`, `status`, `view`, and `logs` are read-only.
 
 ## Repositories and strings
 
 ```bash
-tg repo list [handle]                                  # omit the handle for your own account
-tg repo search '<query>' -n 20                         # public repositories across knots
-tg repo view handle/repo                               # fields, labels, latest pipeline, README
-tg repo create <name> --push . --description '...'     # push an existing checkout; sets its branch as default
+tg repo list [handle]                                   # omit the handle for your own account
+tg repo search '<query>' -n 20                          # public repositories across knots
+tg repo view handle/repo                                # fields, labels, latest pipeline, README
+tg repo create <name> --push . --description '...'      # push an existing checkout; makes its branch the default
 tg repo create <name> --clone --contribution-policy anyone
-tg repo clone handle/repo [directory]                  # a bare name means your own account, and needs login
-tg repo clone did:plc:...                              # clone by repository DID
+tg repo clone handle/repo [directory]                   # a bare name means your own account, and needs login
+tg repo clone did:plc:...                               # clone by repository DID
 tg repo fork handle/repo [name] [--knot host]
 tg repo edit [handle/repo] --description ... --website ... --spindle ... --contribution-policy ... --add-label <topic>
 tg repo set-default-branch <branch> [handle/repo]
-tg repo delete [handle/repo] --yes                     # irreversible
+tg repo delete [handle/repo] --yes                      # irreversible
 ```
 
-Stars appear in `repo list`, `repo search`, and `repo view --json` (`stars`, omitted at zero; the human view does not print it), but nothing in `tg` sets them.
+`repo create` targets `knot1.tangled.sh` unless `--knot` (or the `knot` setting) names another; `--push <path>` publishes a checkout and sets its current branch as the default branch. Stars appear in `repo list`, `repo search`, and `repo view --json` (`stars`, omitted at zero), but nothing in `tg` sets them.
 
-`tg string` is Tangled's file and snippet store: `tg string create <file>` (or `-` for stdin, with `--filename` and `-d <description>`), then `tg string list`, `tg string view <key>`, `tg string delete <key>`. `tg ssh-key list|add|delete` manages the account's keys (`add` takes an optional key file and `-t <title>`), `tg browse [handle/repo]` opens any of it in the browser, and `tg completion bash|zsh|fish|powershell` prints a completion script.
+`tg string` is Tangled's file and snippet store: `tg string create <file>` (or `-` for stdin, with `--filename`), then `tg string list [handle]`, `tg string view <key> [handle]`, and `tg string delete <key>`. `tg ssh-key list|add|delete` manages the account's keys (`list [handle]`, `add [key-file]` defaulting to `~/.ssh/id_ed25519.pub` and `-t <title>` to label it), `tg browse [handle/repo]` opens the repository in a browser, and `tg completion bash|zsh|fish|powershell` prints a completion script.

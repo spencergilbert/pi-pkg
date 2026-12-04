@@ -35,13 +35,13 @@ Extracts readable content as markdown from up to 10 HTTPS URLs in a single reque
 
 ### Options
 
-- `--out <file>` — Write to a file (refuses to overwrite unless `--force` is given)
+- `--out <file>` — Write to a file instead of stdout (refuses to overwrite unless `--force` is given)
 - `--force` — Allow overwriting an existing output file
 - `-h`, `--help` — Show usage
 
 ## Output
 
-Both scripts request `format: "markdown"` from the API and pass the response through to stdout (markdown from search results; page markdown from extraction).
+Both scripts request `format: "markdown"` from the API. Search results go to stdout; extraction writes the page markdown to stdout, or to the `--out` file when one is given.
 
 ## Security Note
 

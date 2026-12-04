@@ -4,9 +4,11 @@ All notable changes to pi-pkg are documented here. Versions match the Git tags.
 
 ## Unreleased
 
+* The `tangled` skill tracks `tg` 0.10.0: `tg pr mark-merged` records a merge performed outside `tg`, listings no longer default to open tickets, `pipeline status` (not `pipeline logs`) is the pass/fail signal, and expired sessions are documented. It is rewritten from the CLI's own help and source instead of the upstream GPL-3.0 skill, so its credit sentence and `NOTICE` entry are gone.
 * Removed the `lemonade-classifiers` extension (added in 0.3.0); codemode's classifiers come from built-in providers again.
 * Moved the `plan-audit` skill out of the package; it now lives in the dotfiles repo as a project-local skill.
 * Added the `checkpoint` extension: snapshots the working copy at the start of each prompt's first turn and restores file contents when navigating via `/tree`. Snapshots persist as `checkpoint` session entries (keyed to the user entry that started the turn), are labeled `jj:<change-short>` for navigation, and are restored with `jj restore --from <commit_id>`; restores are file-only, recorded as `checkpoint-restore` session entries, and the navigation is cancelled if a restore fails.
+* `kagi`'s `extract.mjs --out` writes the document only to the file, rejects flag-shaped paths, and reports write failures without a stack trace. The `gitlab` skill requests review with `--reviewer` (not `-r`, which only marks the MR ready), and the `commit` skill requires `git rev-parse --is-inside-work-tree` to print `true` rather than merely exit 0.
 
 ## 0.4.0
 

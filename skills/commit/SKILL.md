@@ -10,7 +10,7 @@ Commit the current changes. Take the message format from the repository, not fro
 
 ## Find the tool
 
-`git rev-parse --is-inside-work-tree` succeeds → use `git`. If it fails this is not a checkout: say so rather than running `git init`.
+`git rev-parse --is-inside-work-tree` prints `true` → use `git`. Anything else — a non-zero exit, or `false` from a bare repository — means there is no working tree to commit: say so rather than running `git init`.
 
 ## Find the style
 
