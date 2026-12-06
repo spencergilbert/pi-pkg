@@ -19,6 +19,7 @@
  *   /loop approve               accept a ready-for-review loop (terminal)
  *   /loop pause                 abort the run in flight, then stop continuing
  *   /loop resume                continue a paused, stopped, or review loop
+ *                               and start the continuation turn
  *   /loop clear                 remove the current loop
  *
  * While a loop is current the footer carries one status line derived from
@@ -474,6 +475,27 @@ export default function loopExtension(pi: ExtensionAPI) {
 		}
 	}
 
+	/** Resume starts the continuation turn; without it, an idle session just sits there. */
+	function queueContinuationRun(ctx: ExtensionContext): void {
+		const state = loop;
+		if (!state || state.status !== "active") return;
+		const message = {
+			customType: LOOP_CONTINUATION_MESSAGE_TYPE,
+			content: continuationPrompt(state),
+			display: false,
+			details: { loopId: state.id },
+		};
+		try {
+			if (ctx.isIdle()) {
+				pi.sendMessage(message, { triggerTurn: true });
+			} else {
+				pi.sendMessage(message, { triggerTurn: true, deliverAs: "followUp" });
+			}
+		} catch (error) {
+			ctx.ui.notify(`loop: could not continue the loop: ${error instanceof Error ? error.message : String(error)}`, "error");
+		}
+	}
+
 	async function startLoop(ctx: ExtensionContext, input: string): Promise<void> {
 		if (loop && isUnfinishedLoop(loop)) {
 			if (!ctx.hasUI) {
@@ -794,6 +816,7 @@ export default function loopExtension(pi: ExtensionAPI) {
 						return;
 					}
 					setStatus(ctx, "active");
+					queueContinuationRun(ctx);
 					return;
 				}
 				case "clear": {

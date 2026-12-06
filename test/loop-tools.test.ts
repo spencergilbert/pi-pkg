@@ -50,6 +50,7 @@ function harness(options: { hasUI?: boolean } = {}) {
 	const commands = new Map<string, { handler: (args: string, ctx: FakeContext) => Promise<void> }>();
 	const entries: unknown[] = [];
 	const notifications: string[] = [];
+	const messages: Array<{ message: any; options: any }> = [];
 	const statuses = new Map<string, string | undefined>();
 	let active: string[] = [];
 	let idle = true;
@@ -66,7 +67,9 @@ function harness(options: { hasUI?: boolean } = {}) {
 		appendEntry(customType: string, data: unknown) {
 			entries.push({ type: "custom", customType, data });
 		},
-		sendMessage() {},
+		sendMessage(message: unknown, options: unknown) {
+			messages.push({ message, options });
+		},
 		on(event: string, handler: Handler) {
 			handlers.set(event, handler);
 		},
@@ -130,6 +133,7 @@ function harness(options: { hasUI?: boolean } = {}) {
 		tools,
 		entries,
 		notifications,
+		messages,
 		tool: (name: string) => tools.get(name),
 		getStatus: (id: string) => statuses.get(id),
 		getActiveTools: () => [...active],
@@ -189,6 +193,25 @@ test("the footer status follows the loop and clears with it", async (t) => {
 
 	await h.command("clear");
 	assert.equal(h.getStatus("loop"), undefined);
+});
+
+test("resume starts the continuation turn", async (t) => {
+	const h = harness();
+	t.after(h.cleanup);
+
+	await h.run("session_start");
+	await h.command('fix the suite --check "true"');
+	await h.command("pause");
+	await h.command("resume");
+
+	assert.match(h.getStatus("loop") ?? "", /active/);
+	const sent = h.messages.at(-1);
+	assert.ok(sent, "resume sent a message");
+	assert.equal(sent.message.customType, "loop-continuation");
+	assert.equal(sent.options.triggerTurn, true);
+	assert.equal(sent.message.display, false);
+	assert.match(sent.message.content, /Continue the loop/);
+	assert.equal(typeof sent.message.details.loopId, "string");
 });
 
 test("pause aborts a run in flight but not an idle loop", async (t) => {
