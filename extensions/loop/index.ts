@@ -34,9 +34,12 @@
  *
  * Checks run when a run settles: each `check` criterion is a `bash -lc`
  * command, its pass flips `met`, and three identical failures stop the loop.
- * Results are cached while the working tree fingerprint is unchanged. Owns the
- * contract, its checks and approval; automatic continuation lands with the
- * controller.
+ * Results are cached while the working tree fingerprint is unchanged. When a
+ * completed run leaves the loop active, settle injects a short continuation
+ * prompt and requests one more provider request; abort, error, a queued
+ * follow-up, the turn cap, or three idle turns pause or stop it instead. The
+ * system prompt gets a `<loop>` section derived only from the contract, so it
+ * stays cache-stable while the loop works.
  */
 
 import { StringEnum } from "@earendil-works/pi-ai";
@@ -44,7 +47,16 @@ import type { ExtensionAPI, ExtensionContext } from "@earendil-works/pi-coding-a
 import { Type } from "typebox";
 
 import { parseStartArgs, type StartArgs } from "./args.ts";
-import { checkTransition, runLoopChecks, type LoopCheckReport } from "./checks.ts";
+import { checkTransition, runLoopChecks, type CheckTransition, type LoopCheckReport } from "./checks.ts";
+import {
+	continuationPrompt,
+	escapeXmlText,
+	filterLoopContext,
+	LOOP_CONTINUATION_MESSAGE_TYPE,
+	LOOP_PLAN_MESSAGE_TYPE,
+	loopPromptSection,
+	planSettle,
+} from "./controller.ts";
 import {
 	applyDelta,
 	buildCriteriaFromEdits,
@@ -73,7 +85,6 @@ import {
 } from "./state.ts";
 import { deleteLoopMirror, ensureLoopExcludes, recentLoops, writeLoopMirror } from "./storage.ts";
 
-const LOOP_PLAN_MESSAGE_TYPE = "loop-plan";
 const RECENT_LOOP_LIMIT = 5;
 
 const LOOP_USAGE = [
@@ -110,10 +121,6 @@ function formatTimestamp(ms: number): string {
 	const date = new Date(ms);
 	const pad = (value: number) => String(value).padStart(2, "0");
 	return `${date.getFullYear()}-${pad(date.getMonth() + 1)}-${pad(date.getDate())} ${pad(date.getHours())}:${pad(date.getMinutes())}`;
-}
-
-function escapeXmlText(input: string): string {
-	return input.replaceAll("&", "&amp;").replaceAll("<", "&lt;").replaceAll(">", "&gt;");
 }
 
 function criterionLabel(criterion: LoopCriterion): string {
@@ -231,7 +238,12 @@ const CriteriaProposalParams = Type.Object({
 
 export default function loopExtension(pi: ExtensionAPI) {
 	let loop: LoopState | null = null;
-	let activeLoopIdAtAgentStart: string | null = null;
+	/** Loop snapshot when the current low-level run started. */
+	let runLoop: LoopState | null = null;
+	/** Tool calls in the current run; fallback progress signal for judged loops. */
+	let runToolCalls = 0;
+	/** Set when a draft is approved mid-run, so that run joins the loop. */
+	let activatedLoopId: string | null = null;
 	const excludesEnsured = new Set<string>();
 	let storageWarned = false;
 
@@ -504,109 +516,114 @@ export default function loopExtension(pi: ExtensionAPI) {
 		reconstruct(ctx);
 	});
 
-	// Status output is for the user and planning prompts are only useful while
-	// the contract is a draft; neither belongs in the model's context.
+	// User-facing status and planning prompts are not model context. Only the
+	// newest continuation for the current loop survives, so replaying a loop
+	// does not accumulate stale instructions.
 	pi.on("context", async (event) => {
-		let lastPlanIndex = -1;
-		if (loop?.status === "draft") {
-			for (let i = 0; i < event.messages.length; i++) {
-				const message = event.messages[i] as { customType?: string; details?: { loopId?: string } };
-				if (message.customType === LOOP_PLAN_MESSAGE_TYPE && message.details?.loopId === loop.id) lastPlanIndex = i;
-			}
-		}
-		return {
-			messages: event.messages.filter((message, index) => {
-				const candidate = message as { customType?: string; details?: { loopId?: string } };
-				if (candidate.customType === LOOP_UI_MESSAGE_TYPE) return false;
-				if (candidate.customType === LOOP_PLAN_MESSAGE_TYPE) {
-					return loop?.status === "draft" && candidate.details?.loopId === loop.id && index === lastPlanIndex;
-				}
-				return true;
-			}),
-		};
+		return { messages: filterLoopContext(event.messages, loop) };
+	});
+
+	// Contract-only section: stable across turns, replaced when the contract
+	// changes and removed once the loop is approved.
+	pi.on("before_agent_start", async (event) => {
+		const section = loop ? loopPromptSection(loop) : null;
+		if (section === null) delete event.systemPromptOptions.sections.loop;
+		else event.systemPromptOptions.sections.loop = section;
 	});
 
 	pi.on("agent_start", async () => {
-		activeLoopIdAtAgentStart = loop?.status === "active" ? loop.id : null;
+		runLoop = loop?.status === "active" ? loop : null;
+		runToolCalls = 0;
+		activatedLoopId = null;
 	});
 
-	// Turn accounting. Continuation itself lands with the controller; this
-	// keeps the counter honest for turns that began on an active loop.
-	pi.on("agent_end", async (_event, ctx) => {
-		const counts = loop?.status === "active" && activeLoopIdAtAgentStart === loop.id;
-		activeLoopIdAtAgentStart = null;
-		if (!counts || !loop) return;
-		loop = applyDelta(loop, { turn: loop.turn + 1, updatedAt: Date.now() });
-		appendEntry("delta", { loopId: loop.id, delta: { turn: loop.turn, updatedAt: loop.updatedAt } });
-		mirrorCurrent(ctx);
+	pi.on("tool_execution_end", async () => {
+		runToolCalls += 1;
 	});
-
-	function checkNotice(state: LoopState, report: LoopCheckReport): { message: string; level: "info" | "warning" } | null {
-		if (report.allDone) {
-			return {
-				message: `Loop ${state.name} is ready for review (${doneCount(state)}/${state.criteria.length} criteria). /loop approve or /loop resume.`,
-				level: "info",
-			};
-		}
-		const failed = report.repeatedFailure;
-		if (failed) {
-			const count = failed.lastCheck?.identicalFailures ?? state.brakes.identicalFailures;
-			return {
-				message: `Loop ${state.name} stopped: ${failed.check ?? failed.text} failed identically ${count} times.`,
-				level: "warning",
-			};
-		}
-		return null;
-	}
 
 	// Checks run at the final actionable boundary so they see the tree after
-	// retries, and never on an aborted run. Entries are returned rather than
+	// retries. The same boundary counts the turn, evaluates the brakes, and
+	// requests exactly one continuation. Entries are returned rather than
 	// appended so the boundary commits them atomically.
 	pi.on("agent_before_settle", async (event, ctx) => {
 		const current = loop;
-		if (!current || current.status !== "active" || event.outcome !== "completed") return;
-		// A queued follow-up starts another run that is about to redo the work;
-		// the controller pauses on it instead of certifying this tree.
-		if (event.context.pendingMessages.length > 0) return;
-		if (!current.criteria.some((criterion) => criterion.kind === "check" && criterion.check)) return;
-		let report: LoopCheckReport;
-		try {
-			report = await runLoopChecks(current, { cwd: ctx.cwd });
-		} catch (error) {
-			ctx.ui.notify(`loop: checks could not run: ${error instanceof Error ? error.message : String(error)}`, "error");
-			return;
+		if (!current || current.status !== "active") return;
+		if (runLoop?.id !== current.id && activatedLoopId !== current.id) return;
+		const baseline = runLoop?.id === current.id ? runLoop : current;
+		const pendingMessages = event.context.pendingMessages.length;
+
+		let criteria: LoopCriterion[] | undefined;
+		let transition: CheckTransition | null = null;
+		if (
+			event.outcome === "completed" &&
+			pendingMessages === 0 &&
+			current.criteria.some((criterion) => criterion.kind === "check" && criterion.check)
+		) {
+			try {
+				const report: LoopCheckReport = await runLoopChecks(current, { cwd: ctx.cwd });
+				// A command may have paused, edited, or replaced the loop while checks ran.
+				if (!loop || loop.id !== current.id || loop.status !== "active") return;
+				criteria = report.criteria;
+				transition = checkTransition(report.criteria, current.brakes.identicalFailures);
+			} catch (error) {
+				ctx.ui.notify(`loop: checks could not run: ${error instanceof Error ? error.message : String(error)}`, "error");
+			}
 		}
-		// A command may have paused, edited, or replaced the loop while checks ran.
-		if (!loop || loop.id !== current.id || loop.status !== "active") return;
-		const transition = checkTransition(report.criteria, current.brakes.identicalFailures);
-		// A cache-only settle with no transition has nothing new to persist.
-		if (report.ran.length === 0 && !transition) return;
-		const delta: LoopDelta = {
-			criteria: report.criteria,
-			status: transition?.status ?? "active",
-			updatedAt: Date.now(),
-		};
-		if (transition?.status === "stopped") {
-			delta.stopReason = transition.stopReason ?? "repeated_failure";
-			delta.stopDetail = transition.stopDetail;
-		} else {
-			delta.stopReason = null;
-			delta.stopDetail = null;
-		}
-		loop = applyDelta(loop, delta);
+
+		const plan = planSettle(current, {
+			outcome: event.outcome,
+			pendingMessages,
+			baseline,
+			criteria,
+			transition,
+			toolCalls: runToolCalls,
+		});
+		loop = plan.state;
 		mirrorCurrent(ctx);
-		const notice = checkNotice(loop, report);
-		if (notice) ctx.ui.notify(notice.message, notice.level);
-		return {
-			entries: [
-				...event.entries,
-				{
-					type: "custom",
-					customType: LOOP_ENTRY_TYPE,
-					data: { version: LOOP_STATE_VERSION, action: "delta", loopId: loop.id, delta } satisfies LoopEntryData,
-				},
-			],
-		};
+		const entries = [...event.entries];
+		entries.push({
+			type: "custom",
+			customType: LOOP_ENTRY_TYPE,
+			data: {
+				version: LOOP_STATE_VERSION,
+				action: "delta",
+				loopId: plan.state.id,
+				delta: plan.delta,
+			} satisfies LoopEntryData,
+		});
+		if (plan.continuation) {
+			entries.push({
+				type: "custom_message",
+				customType: LOOP_CONTINUATION_MESSAGE_TYPE,
+				content: continuationPrompt(plan.state),
+				display: false,
+				details: { loopId: plan.state.id },
+			});
+		}
+		if (plan.notice) ctx.ui.notify(plan.notice.message, plan.notice.level);
+		return { entries, continue: plan.continuation };
+	});
+
+	// Aborted runs skip agent_before_settle. This is the only remaining signal,
+	// so pause instead of leaving an active loop idle.
+	pi.on("agent_settled", async (event, ctx) => {
+		const current = loop;
+		const runMatches = current !== null && (runLoop?.id === current.id || activatedLoopId === current.id);
+		if (event.aborted && current && current.status === "active" && runMatches) {
+			const delta: LoopDelta = {
+				status: "paused",
+				stopReason: "aborted",
+				stopDetail: "the run was aborted",
+				updatedAt: Date.now(),
+			};
+			loop = applyDelta(current, delta);
+			appendEntry("delta", { loopId: loop.id, delta });
+			mirrorCurrent(ctx);
+			ctx.ui.notify(`Loop ${loop.name} paused: run aborted. /loop resume to continue.`, "info");
+		}
+		runLoop = null;
+		runToolCalls = 0;
+		activatedLoopId = null;
 	});
 
 	pi.registerCommand("loop", {
@@ -750,6 +767,8 @@ export default function loopExtension(pi: ExtensionAPI) {
 				throw new Error("the loop changed while the criteria were being reviewed");
 			}
 			loop = { ...loop, criteria: proposed, status: "active", updatedAt: Date.now() };
+			// This run started as the draft's planning turn; let settle adopt it.
+			activatedLoopId = loop.id;
 			appendEntry("set", { loopId: loop.id, loop });
 			mirrorCurrent(ctx);
 			return {
