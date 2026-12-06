@@ -67,6 +67,8 @@ export interface Changeset {
 	truncated: boolean;
 	/** Reproduces the diff for a human; the reviewer has no shell. */
 	diffCommand: string;
+	/** The reviewed tip, when the VCS can name it. jj names the working copy. */
+	head: string | null;
 }
 
 /** Above this the renderer shows `stat` and a file path instead of the diff. */
@@ -146,9 +148,11 @@ export async function resolveBaseline(
 	return { baseline: { vcs, from: "HEAD", origin: "head" } };
 }
 
-function short(revision: string): string {
+export function shortRevision(revision: string): string {
 	return revision.length > 12 ? revision.slice(0, 12) : revision;
 }
+
+const short = shortRevision;
 
 /** Human label for the baseline, used in the prompt and the notification. */
 export function baselineLabel(baseline: Baseline): string {
@@ -211,6 +215,13 @@ export async function collectChangeset(run: Run, root: string, baseline: Baselin
 		: ((await text(run, "git", ["ls-files", "--others", "--exclude-standard"], root))?.split("\n").filter(Boolean) ??
 			[]);
 
+	const head = await text(
+		run,
+		vcs,
+		jj ? ["log", "-r", "@", "--no-graph", "-T", "commit_id"] : ["rev-parse", "HEAD"],
+		root,
+	);
+
 	const diffBytes = Buffer.byteLength(diff, "utf8");
 	return {
 		baseline,
@@ -221,6 +232,7 @@ export async function collectChangeset(run: Run, root: string, baseline: Baselin
 		untracked,
 		truncated: diffBytes > MAX_INLINE_DIFF_BYTES,
 		diffCommand: jj ? `jj diff --from ${from}` : `git diff ${from}`,
+		head,
 	};
 }
 

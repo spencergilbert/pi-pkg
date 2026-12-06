@@ -53,6 +53,7 @@ function changeset(overrides: Partial<Changeset> = {}): Changeset {
 		untracked: [],
 		truncated: false,
 		diffCommand: "",
+		head: null,
 		...overrides,
 	};
 }
@@ -188,8 +189,10 @@ test("collectChangeset asks jj for the range, and never for untracked files", as
 		},
 		[`jj diff --from ${from} --git`]: { code: 0, stdout: "diff --git a/x b/x\n" },
 		[`jj diff --from ${from} --stat`]: { code: 0, stdout: " x | 1 +\n" },
+		"jj log -r @ --no-graph -T commit_id": { code: 0, stdout: `${SHA}\n` },
 	});
 	const result = await collectChangeset(run, "/repo", baseline({ from }));
+	assert.equal(result.head, SHA);
 	assert.equal(result.commits, "abc1234 add the thing");
 	assert.equal(result.stat, "x | 1 +");
 	assert.equal(result.diff, "diff --git a/x b/x\n");
@@ -220,8 +223,10 @@ test("collectChangeset asks git for the range plus the untracked list", async ()
 		[`git diff --no-ext-diff --find-renames ${from}`]: { code: 0, stdout: "diff --git a/x b/x\n" },
 		[`git diff --no-ext-diff --stat ${from}`]: { code: 0, stdout: " x | 1 +\n" },
 		"git ls-files --others --exclude-standard": { code: 0, stdout: "new.md\n\ndir/other.ts\n" },
+		"git rev-parse HEAD": { code: 0, stdout: "headrev\n" },
 	});
 	const result = await collectChangeset(run, "/repo", baseline({ vcs: "git", from }));
+	assert.equal(result.head, "headrev");
 	assert.deepEqual(result.untracked, ["new.md", "dir/other.ts"]);
 	assert.equal(result.diffCommand, `git diff ${from}`);
 	assert.deepEqual(calls[1]?.args, ["diff", "--no-ext-diff", "--find-renames", from]);
