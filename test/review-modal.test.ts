@@ -23,7 +23,7 @@ test("the modal shows the review, the painted line, and the cancel hint", () => 
 	const lines = modal.component.render(80);
 	assert.equal(lines.length, 3);
 	assert.match(lines[1] ?? "", /^review: grep auth · 3 tools · \d+ms$/);
-	assert.match(lines[2] ?? "", /Esc cancels/);
+	assert.match(lines[2] ?? "", /Esc or Ctrl\+C cancels/);
 });
 
 test("before the first paint it says it is starting", () => {

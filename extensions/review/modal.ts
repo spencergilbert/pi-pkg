@@ -5,8 +5,8 @@
  * the agent is idle — so there is no active run for Esc to abort and
  * `ctx.signal` is undefined (Pi documents extension commands as idle contexts).
  * A `ctx.ui.custom()` component owns input for as long as it is shown, which is
- * what makes cancellation reachable at all: Esc here is the modal's key, not
- * the agent's.
+ * what makes cancellation reachable at all: Esc (and Ctrl+C, both mapped to
+ * `tui.select.cancel`) is the modal's key, not the agent's.
  *
  * It also moves the progress display out of the footer. A footer only repaints
  * when something calls `setStatus`, so a reviewer stuck between tool calls
@@ -90,7 +90,7 @@ export function createReviewModal(
 			cached = [
 				theme.fg("accent", truncateToWidth("Review — separate, read-only process", width)),
 				truncateToWidth(line, width),
-				theme.fg("dim", truncateToWidth("Esc cancels; the reviewer cannot write", width)),
+				theme.fg("dim", truncateToWidth("Esc or Ctrl+C cancels; the reviewer cannot write", width)),
 			];
 			return cached;
 		},

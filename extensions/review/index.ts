@@ -23,7 +23,7 @@
  *
  * While it runs, a foreground modal shows the last tool, the tool count,
  * tokens, and elapsed time — from its own clock, so a reviewer stuck between
- * tool calls still visibly moves — and Esc cancels it: the agent is idle during
+ * tool calls still visibly moves — and Esc or Ctrl+C cancels it: the agent is idle during
  * a review, so `ctx.signal` is undefined and only a component that owns input
  * can see the key. A cancelled review injects nothing, since a partial list
  * with a caveat is the "looks finished" failure this exists to avoid; a
