@@ -179,15 +179,20 @@ function loopDetail(loop: LoopContract): string {
 	return `loop contract${name} (request + ${count} ${count === 1 ? "criterion" : "criteria"})`;
 }
 
+/** Every source is capped, not just the session path: `--for` can name a 200 KB file. */
+function capText(text: string, maxBytes: number): string {
+	return byteLength(text) <= maxBytes ? text : truncateToFit(text, maxBytes);
+}
+
 export function assembleSpec(input: SpecInput): Spec {
 	const maxBytes = input.maxBytes ?? MAX_SPEC_BYTES;
 
 	const explicit = input.explicit?.trim();
-	if (explicit) return { source: "explicit", text: explicit, detail: "`--for`", elided: 0 };
+	if (explicit) return { source: "explicit", text: capText(explicit, maxBytes), detail: "`--for`", elided: 0 };
 
 	const loop = input.loop;
 	if (loop && LOOP_SPEC_STATUSES.has(loop.status)) {
-		return { source: "loop", text: renderLoopContract(loop), detail: loopDetail(loop), elided: 0 };
+		return { source: "loop", text: capText(renderLoopContract(loop), maxBytes), detail: loopDetail(loop), elided: 0 };
 	}
 
 	const messages = selectMessages(input.messages ?? []);

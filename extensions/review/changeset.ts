@@ -71,8 +71,13 @@ export interface Changeset {
 	head: string | null;
 }
 
-/** Above this the renderer shows `stat` and a file path instead of the diff. */
-export const MAX_INLINE_DIFF_BYTES = 120_000;
+/**
+ * Above this the renderer shows `stat` and a file path instead of the diff.
+ * Sized against the OS, not taste: the whole prompt travels as one argv entry,
+ * and Linux caps a single argument at `MAX_ARG_STRLEN` (131,072 bytes). The
+ * rubric, spec cap, commit list, and provenance have to fit in the remainder.
+ */
+export const MAX_INLINE_DIFF_BYTES = 64_000;
 
 const JJ_COMMITS_TEMPLATE = 'commit_id.short() ++ " " ++ description.first_line() ++ "\\n"';
 const JJ_ROOT_COMMIT = /^0+$/;
@@ -189,7 +194,18 @@ function normalizeCommits(raw: string, jj: boolean): string {
 		.join("\n");
 }
 
-export async function collectChangeset(run: Run, root: string, baseline: Baseline): Promise<Changeset> {
+function failureText(result: CommandResult): string {
+	const line = result.stderr?.split("\n").map((value) => value.trim()).find(Boolean);
+	return line ?? `exited ${result.code}`;
+}
+
+/**
+ * Gather the range. A failed or killed diff is an error, not an empty change
+ * set: `pi.exec` resolves a SIGTERM'd process with code 0, so without this check
+ * a timed-out diff would be reported as "nothing changed" — or worse, inlined as
+ * if it were the whole change.
+ */
+export async function collectChangeset(run: Run, root: string, baseline: Baseline): Promise<ChangesetResult> {
 	const { vcs, from } = baseline;
 	const jj = vcs === "jj";
 
@@ -205,10 +221,20 @@ export async function collectChangeset(run: Run, root: string, baseline: Baselin
 		jj,
 	);
 
-	const diff = (await run(vcs, jj ? ["diff", "--from", from, "--git"] : ["diff", "--no-ext-diff", "--find-renames", from], root))
-		.stdout;
-	const stat = (await run(vcs, jj ? ["diff", "--from", from, "--stat"] : ["diff", "--no-ext-diff", "--stat", from], root))
-		.stdout;
+	const diffResult = await run(
+		vcs,
+		jj ? ["diff", "--from", from, "--git"] : ["diff", "--no-ext-diff", "--find-renames", from],
+		root,
+	);
+	if (diffResult.code !== 0) return { error: `the diff failed: ${failureText(diffResult)}` };
+	const statResult = await run(
+		vcs,
+		jj ? ["diff", "--from", from, "--stat"] : ["diff", "--no-ext-diff", "--stat", from],
+		root,
+	);
+	if (statResult.code !== 0) return { error: `the diffstat failed: ${failureText(statResult)}` };
+	const diff = diffResult.stdout;
+	const stat = statResult.stdout;
 
 	const untracked = jj
 		? []
@@ -224,17 +250,21 @@ export async function collectChangeset(run: Run, root: string, baseline: Baselin
 
 	const diffBytes = Buffer.byteLength(diff, "utf8");
 	return {
-		baseline,
-		commits,
-		stat: stat.trim(),
-		diff,
-		diffBytes,
-		untracked,
-		truncated: diffBytes > MAX_INLINE_DIFF_BYTES,
-		diffCommand: jj ? `jj diff --from ${from}` : `git diff ${from}`,
-		head,
+		changeset: {
+			baseline,
+			commits,
+			stat: stat.trim(),
+			diff,
+			diffBytes,
+			untracked,
+			truncated: diffBytes > MAX_INLINE_DIFF_BYTES,
+			diffCommand: jj ? `jj diff --from ${from}` : `git diff ${from}`,
+			head,
+		},
 	};
 }
+
+export type ChangesetResult = { changeset: Changeset } | { error: string };
 
 /** Nothing changed between the baseline and the working copy. */
 export function isEmpty(changeset: Changeset): boolean {

@@ -42,8 +42,28 @@ export function provenanceLine(input: PromptInput): string {
 	return `Spec: ${spec.detail} · Baseline: ${baselineLabel(changeset.baseline)} · Reviewed: ${reviewedLabel(changeset)}`;
 }
 
+/**
+ * The whole prompt is one argv entry, so its total size is bounded by the OS
+ * (`MAX_ARG_STRLEN`), not only by the diff cap. Keep every section small enough
+ * that the sum cannot push past it.
+ */
+export const MAX_PROMPT_BYTES = 96_000;
+const MAX_COMMIT_BYTES = 8_000;
+const MAX_COMMIT_LINES = 200;
+
 function commitsSection(commits: string): string {
-	return `### Commits\n\n\`\`\`text\n${commits}\n\`\`\``;
+	const lines = commits.split("\n").filter(Boolean);
+	const shown: string[] = [];
+	let bytes = 0;
+	for (const line of lines) {
+		const size = Buffer.byteLength(line, "utf8") + 1;
+		if (shown.length >= MAX_COMMIT_LINES || bytes + size > MAX_COMMIT_BYTES) break;
+		shown.push(line);
+		bytes += size;
+	}
+	const omitted = lines.length - shown.length;
+	if (omitted > 0) shown.push(`… ${omitted} more commits in the range`);
+	return `### Commits\n\n\`\`\`text\n${shown.join("\n")}\n\`\`\``;
 }
 
 function untrackedSection(untracked: string[]): string {

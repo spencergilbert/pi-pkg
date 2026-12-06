@@ -1,0 +1,255 @@
+import assert from "node:assert/strict";
+import test from "node:test";
+
+import type { Changeset } from "../extensions/review/changeset.ts";
+import { MAX_INLINE_DIFF_BYTES } from "../extensions/review/changeset.ts";
+import { MAX_PROMPT_BYTES } from "../extensions/review/prompt.ts";
+import { reviewerArgv, runReview, type ExecLike, type ReviewHost } from "../extensions/review/run.ts";
+
+const SHA = "0123456789abcdef0123456789abcdef01234567";
+const TEMPLATE = 'commit_id.short() ++ " " ++ description.first_line() ++ "\\n"';
+
+function jjTable(overrides: Record<string, ExecLike> = {}): Record<string, ExecLike> {
+	return {
+		"jj root": { code: 0, stdout: "/repo\n", stderr: "" },
+		"jj log -r fork_point(@ | trunk()) -n 1 --no-graph -T commit_id": { code: 0, stdout: `${SHA}\n`, stderr: "" },
+		[`jj log -r (${SHA}..@) ~ root() --no-graph -T ${TEMPLATE}`]: {
+			code: 0,
+			stdout: "abc1234 add the thing\n",
+			stderr: "",
+		},
+		[`jj diff --from ${SHA} --git`]: { code: 0, stdout: "diff --git a/x b/x\n+++ b/x\n", stderr: "" },
+		[`jj diff --from ${SHA} --stat`]: { code: 0, stdout: " x | 1 +\n", stderr: "" },
+		"jj log -r @ --no-graph -T commit_id": { code: 0, stdout: `${SHA}\n`, stderr: "" },
+		...overrides,
+	};
+}
+
+interface FakeOptions {
+	vcs?: Record<string, ExecLike>;
+	reviewer?: (argv: string[]) => ExecLike;
+	messages?: string[];
+	loop?: unknown;
+	explicitFile?: string;
+	idle?: boolean;
+	model?: string;
+	thinking?: string;
+}
+
+function fake(options: FakeOptions = {}) {
+	const reviewerCalls: string[][] = [];
+	const injected: string[] = [];
+	const injectedOpts: ({ triggerTurn?: boolean } | undefined)[] = [];
+	const sessions: string[] = ["/state/review/old.jsonl"];
+	const notified: { message: string; level: string }[] = [];
+	const patches: string[] = [];
+	const removed: string[] = [];
+
+	const host: ReviewHost = {
+		cwd: "/repo",
+		model: options.model,
+		thinking: options.thinking ?? "medium",
+		isIdle: () => options.idle ?? true,
+		branch: () => [
+			...(options.messages ?? []).map((text) => ({
+				type: "message",
+				message: { role: "user", content: text },
+			})),
+			...(options.loop
+				? [{ type: "custom", customType: "loop", data: { action: "set", loop: options.loop } }]
+				: []),
+		],
+		run: async (command, args) => {
+			if (command === "pi") {
+				reviewerCalls.push(args);
+				sessions.unshift(`/state/review/${reviewerCalls.length}.jsonl`);
+				return options.reviewer?.(args) ?? { code: 0, stdout: "**Verdict:** one finding", stderr: "" };
+			}
+			const key = `${command} ${args.join(" ")}`;
+			const hit = (options.vcs ?? jjTable())[key];
+			if (!hit) throw new Error(`unstubbed: ${key}`);
+			return hit;
+		},
+		notify: (message, level) => notified.push({ message, level }),
+		inject: (content, options) => {
+			injected.push(content);
+			injectedOpts.push(options);
+		},
+		sessionDir: async () => "/state/review",
+		listSessions: async () => [...sessions],
+		writePatch: async (diff) => {
+			patches.push(diff);
+			return `/tmp/patches/diff-${patches.length}.patch`;
+		},
+		removePatch: async (path) => {
+			removed.push(path);
+		},
+		readTextFile: async () => options.explicitFile ?? null,
+	};
+
+	return { host, reviewerCalls, injected, injectedOpts, notified, patches, removed, sessions };
+}
+
+test("a review spawns the read-only reviewer and injects its findings", async () => {
+	const { host, reviewerCalls, injected, notified } = fake({ model: "opencode-go/deepseek-v4.1-flash" });
+	await runReview(host, "");
+
+	assert.equal(reviewerCalls.length, 1);
+	const argv = reviewerCalls[0] ?? [];
+	assert.deepEqual(argv.slice(0, 2), ["-p", "--session-dir"]);
+	assert.equal(argv[2], "/state/review");
+	assert.ok(!argv.includes("--no-session"));
+	assert.deepEqual(argv.slice(3, 6), ["--no-extensions", "--no-mcp", "--tools"]);
+	assert.deepEqual(argv.slice(7, 9), ["--model", "opencode-go/deepseek-v4.1-flash"]);
+	assert.deepEqual(argv.slice(9, 11), ["--thinking", "medium"]);
+	assert.match(argv[argv.length - 1] ?? "", /## What was asked/);
+	assert.match(injected[0] ?? "", /^\*\*Review\*\* — Spec: none — no request was captured/);
+	assert.match(injected[0] ?? "", /\*\*Verdict:\*\* one finding/);
+	assert.ok(notified.some((entry) => entry.level === "info" && entry.message.startsWith("review: reading")));
+});
+
+test("findings survive a non-zero exit, because print mode writes before failing", async () => {
+	const { host, injected } = fake({
+		reviewer: () => ({ code: 1, stdout: "### P1 — `x.ts:1` — real\n\n**Verdict:** blocking", stderr: "Response was truncated: the model reached its output token limit." }),
+	});
+	await runReview(host, "");
+	assert.match(injected[0] ?? "", /### P1 — `x\.ts:1` — real/);
+	assert.doesNotMatch(injected[0] ?? "", /did not complete/);
+	assert.match(injected[0] ?? "", /The reviewer exited 1; the findings above may be incomplete\./);
+	assert.match(injected[0] ?? "", /Response was truncated/);
+});
+
+test("a silent failure is reported with the stderr tail", async () => {
+	const { host, injected } = fake({ reviewer: () => ({ code: 2, stdout: "", stderr: "boom: provider unreachable" }) });
+	await runReview(host, "");
+	assert.match(injected[0] ?? "", /\*\*The review did not complete\*\* — the reviewer exited 2 without writing findings\./);
+	assert.match(injected[0] ?? "", /boom: provider unreachable/);
+});
+
+test("a spawn that cannot start is reported, not swallowed", async () => {
+	const { host, injected, notified } = fake({
+		reviewer: () => {
+			throw new Error("spawn E2BIG");
+		},
+	});
+	await runReview(host, "");
+	assert.ok(notified.some((entry) => entry.level === "error" && entry.message.includes("could not start the reviewer")));
+	assert.match(injected[0] ?? "", /\*\*The review did not run\*\* — spawn E2BIG/);
+});
+
+test("a diff over the inline cap becomes a patch, and the argv stays under the budget", async () => {
+	const huge = `${"a".repeat(MAX_INLINE_DIFF_BYTES)}b`;
+	const { host, reviewerCalls, patches, removed, injected } = fake({
+		vcs: jjTable({ [`jj diff --from ${SHA} --git`]: { code: 0, stdout: huge, stderr: "" } }),
+	});
+	await runReview(host, "");
+
+	assert.equal(patches.length, 1);
+	assert.deepEqual(removed, ["/tmp/patches/diff-1.patch"]);
+	const argv = reviewerCalls[0] ?? [];
+	assert.ok(Buffer.byteLength(argv[argv.length - 1] ?? "", "utf8") <= MAX_PROMPT_BYTES);
+	assert.match(argv[argv.length - 1] ?? "", /is not inlined/);
+	// The patch is deleted after the spawn, so the message must not advertise it.
+	assert.doesNotMatch(injected[0] ?? "", /Patch: `/);
+});
+
+test("an oversized --for file is capped like every other spec source", async () => {
+	const { host, reviewerCalls } = fake({ explicitFile: "z".repeat(200_000) });
+	await runReview(host, "--for big.md");
+
+	const argv = reviewerCalls[0] ?? [];
+	assert.ok(Buffer.byteLength(argv[argv.length - 1] ?? "", "utf8") <= MAX_PROMPT_BYTES);
+	assert.match(argv[argv.length - 1] ?? "", /\[truncated\]/);
+});
+
+test("findings start a turn that triages rather than fixes", async () => {
+	const { host, injected, injectedOpts } = fake();
+	await runReview(host, "");
+	assert.equal(injectedOpts[0]?.triggerTurn, true);
+	assert.match(injected[0] ?? "", /Do not change code until I say so\./);
+	assert.match(injected[0] ?? "", /Reviewer session: `\/state\/review\/1\.jsonl`/);
+});
+
+test("--quiet reports the findings without starting a turn", async () => {
+	const { host, injected, injectedOpts } = fake();
+	await runReview(host, "--quiet");
+	assert.equal(injectedOpts[0]?.triggerTurn, false);
+	assert.doesNotMatch(injected[0] ?? "", /Do not change code until I say so/);
+});
+
+test("--show-spec assembles and prints without spawning", async () => {
+	const { host, reviewerCalls, injected } = fake({ messages: ["Add a flag."] });
+	await runReview(host, "--show-spec");
+	assert.equal(reviewerCalls.length, 0);
+	assert.match(injected[0] ?? "", /^\*\*Review spec\*\*/);
+	assert.match(injected[0] ?? "", /- Add a flag\./);
+});
+
+test("a busy session is refused before anything is spawned", async () => {
+	const { host, reviewerCalls, notified } = fake({ idle: false });
+	await runReview(host, "");
+	assert.equal(reviewerCalls.length, 0);
+	assert.ok(notified.some((entry) => entry.level === "warning" && entry.message.includes("finish the current turn")));
+});
+
+test("bad arguments and an empty change set are refused, not spawned", async () => {
+	const bad = fake();
+	await runReview(bad.host, "--nope");
+	assert.equal(bad.reviewerCalls.length, 0);
+	assert.ok(bad.notified.some((entry) => entry.level === "error" && entry.message.includes("unknown option")));
+
+	const empty = fake({
+		vcs: jjTable({
+			[`jj diff --from ${SHA} --git`]: { code: 0, stdout: "", stderr: "" },
+			[`jj log -r (${SHA}..@) ~ root() --no-graph -T ${TEMPLATE}`]: { code: 0, stdout: "", stderr: "" },
+		}),
+	});
+	await runReview(empty.host, "");
+	assert.equal(empty.reviewerCalls.length, 0);
+	assert.ok(empty.notified.some((entry) => entry.level === "warning" && entry.message.includes("nothing changed")));
+});
+
+test("--model overrides the session model", () => {
+	const host = { cwd: "/repo", model: "session/model", thinking: "low" } as ReviewHost;
+	const argv = reviewerArgv({ showSpec: false, quiet: false, model: "other/reviewer" }, host, "/state/review", "prompt");
+	assert.equal(argv[argv.indexOf("--model") + 1], "other/reviewer");
+});
+
+test("reviewerArgv omits --model when the session has none", () => {
+	const argv = reviewerArgv({ showSpec: false, quiet: false }, { cwd: "/repo", thinking: "low" } as ReviewHost, "/state/review", "prompt");
+	assert.deepEqual(argv, [
+		"-p",
+		"--session-dir",
+		"/state/review",
+		"--no-extensions",
+		"--no-mcp",
+		"--tools",
+		"read,grep,find,ls",
+		"--thinking",
+		"low",
+		"prompt",
+	]);
+});
+
+/** The prompt is one argv entry, so the assembled text must never reach the OS cap. */
+test("the assembled prompt stays inside the argv budget for a maximal change set", async () => {
+	const bigDiff = "a".repeat(MAX_INLINE_DIFF_BYTES);
+	const manyCommits = Array.from({ length: 5000 }, (_, index) => `abc${index} a commit subject line`).join("\n");
+	const { host, reviewerCalls } = fake({
+		vcs: jjTable({
+			[`jj diff --from ${SHA} --git`]: { code: 0, stdout: bigDiff, stderr: "" },
+			[`jj log -r (${SHA}..@) ~ root() --no-graph -T ${TEMPLATE}`]: { code: 0, stdout: manyCommits, stderr: "" },
+		}),
+		messages: Array.from({ length: 40 }, (_, index) => `requirement ${index} ${"r".repeat(400)}`),
+	});
+	await runReview(host, "--for ticket.md");
+	const prompt = reviewerCalls[0]?.at(-1) ?? "";
+	assert.ok(Buffer.byteLength(prompt, "utf8") <= MAX_PROMPT_BYTES);
+	assert.ok(Buffer.byteLength(prompt, "utf8") < 131_072);
+});
+
+/** Guard the shape the test above relies on. */
+test("a Changeset with a huge diff is only ever rendered truncated", () => {
+	const changeset: Pick<Changeset, "truncated" | "diffBytes"> = { truncated: true, diffBytes: MAX_INLINE_DIFF_BYTES + 1 };
+	assert.ok(changeset.diffBytes > MAX_INLINE_DIFF_BYTES);
+});

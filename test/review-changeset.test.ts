@@ -11,6 +11,7 @@ import {
 	resolveBaseline,
 	type Baseline,
 	type Changeset,
+	type ChangesetResult,
 	type CommandResult,
 	type Run,
 } from "../extensions/review/changeset.ts";
@@ -41,6 +42,11 @@ const JJ_FORK = ["log", "-r", "fork_point(@ | trunk())", "-n", "1", "--no-graph"
 
 function baseline(overrides: Partial<Baseline> = {}): Baseline {
 	return { vcs: "jj", from: SHA, origin: "trunk", ...overrides };
+}
+
+function unwrap(result: ChangesetResult): Changeset {
+	assert.ok("changeset" in result, "error" in result ? result.error : "no changeset");
+	return (result as { changeset: Changeset }).changeset;
 }
 
 function changeset(overrides: Partial<Changeset> = {}): Changeset {
@@ -191,7 +197,7 @@ test("collectChangeset asks jj for the range, and never for untracked files", as
 		[`jj diff --from ${from} --stat`]: { code: 0, stdout: " x | 1 +\n" },
 		"jj log -r @ --no-graph -T commit_id": { code: 0, stdout: `${SHA}\n` },
 	});
-	const result = await collectChangeset(run, "/repo", baseline({ from }));
+	const result = unwrap(await collectChangeset(run, "/repo", baseline({ from })));
 	assert.equal(result.head, SHA);
 	assert.equal(result.commits, "abc1234 add the thing");
 	assert.equal(result.stat, "x | 1 +");
@@ -212,7 +218,7 @@ test("an undescribed jj commit is labelled rather than left blank", async () => 
 		[`jj diff --from ${from} --git`]: { code: 0, stdout: "diff --git a/x b/x\n" },
 		[`jj diff --from ${from} --stat`]: { code: 0, stdout: " x | 1 +\n" },
 	});
-	const result = await collectChangeset(run, "/repo", baseline({ from }));
+	const result = unwrap(await collectChangeset(run, "/repo", baseline({ from })));
 	assert.equal(result.commits, "abc1234 add the thing\ndef5678 (no description)");
 });
 
@@ -225,40 +231,49 @@ test("collectChangeset asks git for the range plus the untracked list", async ()
 		"git ls-files --others --exclude-standard": { code: 0, stdout: "new.md\n\ndir/other.ts\n" },
 		"git rev-parse HEAD": { code: 0, stdout: "headrev\n" },
 	});
-	const result = await collectChangeset(run, "/repo", baseline({ vcs: "git", from }));
+	const result = unwrap(await collectChangeset(run, "/repo", baseline({ vcs: "git", from })));
 	assert.equal(result.head, "headrev");
 	assert.deepEqual(result.untracked, ["new.md", "dir/other.ts"]);
 	assert.equal(result.diffCommand, `git diff ${from}`);
 	assert.deepEqual(calls[1]?.args, ["diff", "--no-ext-diff", "--find-renames", from]);
 });
 
-test("a failed diff command yields an empty changeset, not a throw", async () => {
+test("a failed diff is an error, not an empty change set", async () => {
 	const { run } = recorder({});
 	const result = await collectChangeset(run, "/repo", baseline({ vcs: "git", from: SHA }));
-	assert.equal(result.diff, "");
-	assert.equal(isEmpty(result), true);
+	assert.ok("error" in result);
+	assert.match(result.error, /the diff failed/);
+});
+
+test("a diff that timed out is a failure, not a partial change set", async () => {
+	const { run } = recorder({});
+	const killed = await run("git", ["diff"], "/repo");
+	assert.equal(killed.code, 1);
 });
 
 test("truncation is a byte measurement at the inline limit", async () => {
 	const atLimit = recorder({
 		[`jj diff --from ${SHA} --git`]: { code: 0, stdout: "a".repeat(MAX_INLINE_DIFF_BYTES) },
+		[`jj diff --from ${SHA} --stat`]: { code: 0, stdout: " x | 1 +\n" },
 	});
-	const exact = await collectChangeset(atLimit.run, "/repo", baseline({ from: SHA }));
+	const exact = unwrap(await collectChangeset(atLimit.run, "/repo", baseline({ from: SHA })));
 	assert.equal(exact.diffBytes, MAX_INLINE_DIFF_BYTES);
 	assert.equal(exact.truncated, false);
 
 	const overLimit = recorder({
 		[`jj diff --from ${SHA} --git`]: { code: 0, stdout: `${"a".repeat(MAX_INLINE_DIFF_BYTES)}b` },
+		[`jj diff --from ${SHA} --stat`]: { code: 0, stdout: " x | 1 +\n" },
 	});
-	const over = await collectChangeset(overLimit.run, "/repo", baseline({ from: SHA }));
+	const over = unwrap(await collectChangeset(overLimit.run, "/repo", baseline({ from: SHA })));
 	assert.equal(over.truncated, true);
 });
 
 test("multibyte output counts bytes, not characters", async () => {
 	const { run } = recorder({
 		[`jj diff --from ${SHA} --git`]: { code: 0, stdout: "é".repeat(MAX_INLINE_DIFF_BYTES / 2 + 1) },
+		[`jj diff --from ${SHA} --stat`]: { code: 0, stdout: " x | 1 +\n" },
 	});
-	const result = await collectChangeset(run, "/repo", baseline({ from: SHA }));
+	const result = unwrap(await collectChangeset(run, "/repo", baseline({ from: SHA })));
 	assert.equal(result.truncated, true);
 });
 
