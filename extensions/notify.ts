@@ -45,11 +45,11 @@ interface Prompt {
 	at: number;
 }
 
-function singleLine(text: string): string {
+export function singleLine(text: string): string {
 	return text.replace(/\s+/g, " ").trim();
 }
 
-function truncate(text: string, max: number): string {
+export function truncate(text: string, max: number): string {
 	if (text.length <= max) return text;
 	const cut = text.slice(0, max - 1).trimEnd();
 	const lastSpace = cut.lastIndexOf(" ");
@@ -58,7 +58,7 @@ function truncate(text: string, max: number): string {
 }
 
 /** OSC 777 is `ESC ] 777 ; notify ; title ; body BEL`: semicolons and control bytes break it. */
-function sanitize(text: string): string {
+export function sanitize(text: string): string {
 	return text
 		.replace(/[\x00-\x1f\x7f]/g, " ")
 		.replace(/;/g, ",")
@@ -67,7 +67,7 @@ function sanitize(text: string): string {
 }
 
 /** Assistant replies arrive as Markdown; a notification body is one plain line. */
-function stripMarkdown(text: string): string {
+export function stripMarkdown(text: string): string {
 	return singleLine(
 		text
 			.replace(/```[a-z]*\n?/gi, " ")
@@ -77,7 +77,7 @@ function stripMarkdown(text: string): string {
 	);
 }
 
-function userText(content: UserMessage["content"]): string {
+export function userText(content: UserMessage["content"]): string {
 	if (typeof content === "string") return singleLine(content);
 	return singleLine(
 		content
@@ -108,14 +108,19 @@ function lastAssistant(branch: SessionEntry[]): AssistantMessage | undefined {
 }
 
 /** The final response's text; absent for a tool-only or failed assistant message. */
-function assistantText(message: AssistantMessage | undefined): string | undefined {
+export function assistantText(message: AssistantMessage | undefined): string | undefined {
 	if (message?.stopReason === "error") return undefined;
 	const text = message?.content.map((part) => (part.type === "text" ? part.text : "")).join(" ");
 	return stripMarkdown(text ?? "") || undefined;
 }
 
+/** The OSC 777 sequence itself, separated so its shape can be tested. */
+export function oscSequence(title: string, body: string): string {
+	return `\x1b]777;notify;${sanitize(title)};${sanitize(body)}\x07`;
+}
+
 function notify(title: string, body: string): void {
-	const sequence = `\x1b]777;notify;${sanitize(title)};${sanitize(body)}\x07`;
+	const sequence = oscSequence(title, body);
 	try {
 		process.stdout.write(sequence);
 	} catch {
