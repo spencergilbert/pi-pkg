@@ -53,7 +53,7 @@ function fake(options: FakeOptions = {}) {
 	const notified: { message: string; level: string }[] = [];
 	const patches: string[] = [];
 	const removed: string[] = [];
-	const statuses: (string | undefined)[] = [];
+	const statuses: (((now: number) => string) | undefined)[] = [];
 	const usage: string[] = [];
 
 	const host: ReviewHost = {
@@ -365,8 +365,8 @@ test("the footer is cleared and one usage line is written", async () => {
 	});
 	await runReview(host, "");
 
-	assert.equal(statuses[0], "review: starting");
-	assert.equal(statuses.at(-1), undefined, "the footer must not outlive the review");
+	assert.match(statuses[0]?.(Date.now()) ?? "", /^review: /);
+	assert.equal(statuses.at(-1), undefined, "the status must not outlive the review");
 	const entry = JSON.parse(usage[0] ?? "{}");
 	assert.equal(entry.outcome, "ok");
 	assert.equal(entry.toolCalls, 1);
@@ -374,4 +374,15 @@ test("the footer is cleared and one usage line is written", async () => {
 	assert.equal(entry.tokens, 3_200);
 	assert.equal(entry.findingsChars, 2);
 	assert.ok(entry.durationMs >= 0);
+});
+
+test("a spawn that fails asynchronously is reported, not fatal", async () => {
+	const { host, injected, notified, usage } = fake({
+		reviewer: () => ({ code: null, stderr: "spawn pi ENOENT", records: [] }),
+	});
+	await runReview(host, "");
+	assert.ok(notified.some((entry) => entry.level === "info"));
+	assert.match(injected[0] ?? "", /\*\*The review did not complete\*\* — the reviewer could not be started\./);
+	assert.match(injected[0] ?? "", /spawn pi ENOENT/);
+	assert.equal(JSON.parse(usage[0] ?? "{}").outcome, "failed");
 });

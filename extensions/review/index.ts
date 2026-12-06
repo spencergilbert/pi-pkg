@@ -21,10 +21,13 @@
  *   /review --show-spec         print the spec and provenance, spawn nothing
  *   /review --quiet             report the findings without starting a turn
  *
- * While it runs, the footer shows the last tool, the tool count, tokens, and
- * elapsed time; Esc cancels the review and injects nothing, since a partial
- * list with a caveat is the "looks finished" failure this exists to avoid, and
- * a 20-minute timeout stands in for nobody watching. Each review appends one
+ * While it runs, a foreground modal shows the last tool, the tool count,
+ * tokens, and elapsed time — from its own clock, so a reviewer stuck between
+ * tool calls still visibly moves — and Esc cancels it: the agent is idle during
+ * a review, so `ctx.signal` is undefined and only a component that owns input
+ * can see the key. A cancelled review injects nothing, since a partial list
+ * with a caveat is the "looks finished" failure this exists to avoid; a
+ * 20-minute timeout stands in for nobody watching. Each review appends one
  * JSONL usage record to `<session dir>/review/usage.jsonl`.
  *
  * Findings start a turn that triages them — accept, dispute, or escalate — and
@@ -57,6 +60,7 @@ import type { ExtensionAPI, ExtensionContext } from "@earendil-works/pi-coding-a
 
 import { runReview, type ReviewHost, type SpawnedReviewer } from "./run.ts";
 import { parseRecord, splitRecords, type ReviewRecord } from "./stream.ts";
+import { createReviewModal, type ModalResult, type ReviewModal } from "./modal.ts";
 import { ensureSessionDir, listSessions } from "./sessions.ts";
 
 const MESSAGE_TYPE = "review";
@@ -113,14 +117,31 @@ export function spawnReviewer(
 	};
 	options.signal.addEventListener("abort", kill, { once: true });
 
+	let settled = false;
+	let settle: ((exit: { code: number | null; signal: string | null; stderr: string }) => void) | undefined;
 	const done = new Promise<{ code: number | null; signal: string | null; stderr: string }>((resolve) => {
-		child.on("close", (code, signal) => {
-			buffer += decoder.end();
-			drain(true);
-			closed = true;
-			wake?.();
-			resolve({ code, signal, stderr });
-		});
+		settle = resolve;
+	});
+	const finish = (exit: { code: number | null; signal: string | null; stderr: string }): void => {
+		if (settled) return;
+		settled = true;
+		settle?.(exit);
+	};
+	// A spawn failure (ENOENT, EACCES) arrives here, not as a throw: without
+	// this listener it would be an unhandled 'error' and take Pi down.
+	child.on("error", (error: Error) => {
+		buffer += decoder.end();
+		drain(true);
+		closed = true;
+		wake?.();
+		finish({ code: null, signal: null, stderr: `${stderr}${error.message}`.trim() });
+	});
+	child.on("close", (code, signal) => {
+		buffer += decoder.end();
+		drain(true);
+		closed = true;
+		wake?.();
+		finish({ code, signal, stderr });
 	});
 
 	const records: AsyncIterable<ReviewRecord> = {
@@ -150,7 +171,13 @@ function modelId(ctx: ExtensionContext): string | undefined {
 	return model ? `${model.provider}/${model.id}` : undefined;
 }
 
-function host(pi: ExtensionAPI, ctx: ExtensionContext): ReviewHost {
+/** What the interactive surface supplies: the cancel signal and the paint sink. */
+interface ReviewView {
+	signal: AbortSignal;
+	status(paint: ((now: number) => string) | undefined): void;
+}
+
+function host(pi: ExtensionAPI, ctx: ExtensionContext, view: ReviewView): ReviewHost {
 	return {
 		cwd: ctx.cwd,
 		model: modelId(ctx),
@@ -161,9 +188,9 @@ function host(pi: ExtensionAPI, ctx: ExtensionContext): ReviewHost {
 			return leaf ? ctx.sessionManager.getBranch(leaf) : [];
 		},
 		run: (command, args, options) => pi.exec(command, args, options),
-		signal: ctx.signal,
+		signal: view.signal,
 		spawn: (command, args, options) => spawnReviewer(command, args, options),
-		status: (text) => ctx.ui.setStatus(MESSAGE_TYPE, text),
+		status: view.status,
 		appendUsage: async (directory, line) => {
 			await mkdir(directory, { recursive: true });
 			await appendFile(join(directory, "usage.jsonl"), line, "utf8");
@@ -205,8 +232,28 @@ export default function reviewExtension(pi: ExtensionAPI) {
 				return;
 			}
 			running = true;
+			const controller = new AbortController();
+			let modal: ReviewModal | undefined;
+			let closed: Promise<ModalResult> | undefined;
 			try {
-				await runReview(host(pi, ctx), argsText);
+				if (ctx.mode === "tui") {
+					// Esc only reaches us while a component owns input: the agent is
+					// idle during a review, so `ctx.signal` is undefined.
+					closed = ctx.ui.custom<ModalResult>((tui, theme, keybindings, done) => {
+						const created = createReviewModal(tui, theme, keybindings, done);
+						modal = created;
+						return created.component;
+					});
+					void closed.then((result) => {
+						if (result === "cancelled") controller.abort();
+					});
+				}
+				try {
+					await runReview(host(pi, ctx, { signal: controller.signal, status: (paint) => modal?.paint(paint) }), argsText);
+				} finally {
+					modal?.close("finished");
+					await closed?.catch(() => undefined);
+				}
 			} finally {
 				running = false;
 			}

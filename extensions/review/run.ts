@@ -50,8 +50,6 @@ const REVIEWER_TOOLS = "read,grep,find,ls";
 const VCS_TIMEOUT_MS = 30_000;
 const REVIEW_TIMEOUT_MS = 20 * 60_000;
 const MAX_STDERR_LINES = 20;
-/** Redrawing for every token would be churn; the footer only needs to move. */
-const STATUS_INTERVAL_MS = 1_000;
 
 export interface ExecLike {
 	code: number;
@@ -84,12 +82,15 @@ export interface ReviewHost {
 	branch(): readonly EntryLike[];
 	/** Resolves with the exit code; may reject when the process cannot start. */
 	run(command: string, args: string[], options: { cwd: string; timeout: number }): Promise<ExecLike>;
-	/** The requester's Esc signal, forwarded to the reviewer. */
+	/** Cancellation: the modal's Esc, or the timeout. */
 	signal?: AbortSignal;
 	/** Spawn the reviewer; the records arrive while it runs. */
 	spawn(command: string, args: string[], options: { cwd: string; signal: AbortSignal }): SpawnedReviewer;
-	/** The footer line; `undefined` clears it. */
-	status(text: string | undefined): void;
+	/**
+	 * The progress surface. A painter rather than a string so the display owns
+	 * its clock: elapsed time has to move while the stream is silent.
+	 */
+	status(paint: ((now: number) => string) | undefined): void;
 	/** Append one JSONL record to `<directory>/usage.jsonl`. */
 	appendUsage(directory: string, line: string): Promise<void>;
 	notify(message: string, level: "info" | "warning" | "error"): void;
@@ -258,7 +259,7 @@ export async function runReview(host: ReviewHost, argsText: string): Promise<voi
 	let session: string | undefined;
 	let outcome: ReviewUsageEntry["outcome"] = "failed";
 
-	host.status("review: starting");
+	host.status((now) => statusLine(progress, now - started));
 	try {
 		let spawned: SpawnedReviewer;
 		try {
@@ -274,14 +275,9 @@ export async function runReview(host: ReviewHost, argsText: string): Promise<voi
 		}
 
 		try {
-			let painted = 0;
+			// Fold eagerly: the painter reads `progress` whenever the display ticks.
 			for await (const record of spawned.records) {
 				progress = progressFrom(progress, record);
-				const now = Date.now();
-				if (now - painted >= STATUS_INTERVAL_MS) {
-					painted = now;
-					host.status(statusLine(progress, now - started));
-				}
 			}
 			exit = await spawned.done;
 		} finally {
@@ -322,13 +318,17 @@ export async function runReview(host: ReviewHost, argsText: string): Promise<voi
 		}
 
 		outcome = "failed";
-		const reason = exit.signal ? `was killed by ${exit.signal}` : `exited ${exit.code ?? "?"}`;
+		const reason = exit.signal
+			? `was killed by ${exit.signal}`
+			: exit.code === null
+				? "could not be started"
+				: `exited ${exit.code}`;
 		const detail = tail(exit.stderr);
 		host.inject(
 			findingsMessage(
 				spec,
 				changeset,
-				`**The review did not complete** — the reviewer ${reason} without writing findings.${detail ? `\n\n\`\`\`text\n${detail}\n\`\`\`` : ""}${where}`,
+				`**The review did not complete** — the reviewer ${reason}${exit.code === null && !exit.signal ? "" : " without writing findings"}.${detail ? `\n\n\`\`\`text\n${detail}\n\`\`\`` : ""}${where}`,
 			),
 		);
 	} finally {
