@@ -176,7 +176,16 @@ export function recentLoops(cwd: string, limit: number): LoopIndexEntry[] {
 
 /**
  * Append `.pi/loop/` and `.pi/plans/` to `<git-common-dir>/info/exclude`.
- * Local only, never committed; a no-op outside a git repository.
+ * Local only, never committed.
+ *
+ * The patterns are prefixed with the working directory's path inside the
+ * repository (`git rev-parse --show-prefix`): a pattern containing a separator
+ * is anchored to the exclude file's directory, which is the repository root, so
+ * a bare `.pi/loop/` would not cover a session started in a subdirectory.
+ *
+ * A jj workspace with no `.git` has no exclude file to write — jj's own store
+ * keeps its git data without one — so there runtime state can appear in
+ * `jj status`. Documented rather than worked around.
  */
 export function ensureLoopExcludes(cwd: string): void {
 	const gitDir = gitCommonDir(cwd);
@@ -194,13 +203,27 @@ export function ensureLoopExcludes(cwd: string): void {
 			.map((line) => line.trim().replace(/\/+$/, ""))
 			.filter(Boolean),
 	);
-	const missing = EXCLUDED_DIRS.map((dir) => `${CONFIG_DIR_NAME}/${dir}/`).filter(
+	const prefix = gitPrefix(cwd);
+	const missing = EXCLUDED_DIRS.map((dir) => `${prefix}${CONFIG_DIR_NAME}/${dir}/`).filter(
 		(line) => !lines.has(line.replace(/\/+$/, "")),
 	);
 	if (missing.length === 0) return;
 	mkdirSync(dirname(excludePath), { recursive: true });
-	const prefix = existing && !existing.endsWith("\n") ? "\n" : "";
-	appendFileSync(excludePath, `${prefix}${missing.join("\n")}\n`, "utf8");
+	const lead = existing && !existing.endsWith("\n") ? "\n" : "";
+	appendFileSync(excludePath, `${lead}${missing.join("\n")}\n`, "utf8");
+}
+
+/** The cwd's path inside the repository, with a trailing slash (empty at the root). */
+function gitPrefix(cwd: string): string {
+	try {
+		return execFileSync("git", ["rev-parse", "--show-prefix"], {
+			cwd,
+			encoding: "utf8",
+			stdio: ["ignore", "pipe", "ignore"],
+		}).trim();
+	} catch {
+		return "";
+	}
 }
 
 function gitCommonDir(cwd: string): string | null {

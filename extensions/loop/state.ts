@@ -453,6 +453,34 @@ export function reduceLoopEntries(
 	return loop;
 }
 
+/**
+ * Resume is a human overriding a brake, so the brake that fired must not fire
+ * again on the next settle: a turn-capped loop gets another window of the same
+ * size (the counter is kept, so the footer still reads honestly), the
+ * no-progress window restarts, and identical-failure streaks are cleared while
+ * their evidence stays on `lastCheck`.
+ */
+export function resumeLoop(loop: LoopState, now = Date.now()): LoopState {
+	const brakes =
+		loop.stopReason === "turn_cap"
+			? { ...loop.brakes, maxTurns: loop.turn + DEFAULT_MAX_TURNS }
+			: loop.brakes;
+	return {
+		...loop,
+		status: "active",
+		brakes,
+		criteria: loop.criteria.map((criterion) =>
+			criterion.lastCheck?.identicalFailures
+				? { ...criterion, lastCheck: { ...criterion.lastCheck, identicalFailures: 0 } }
+				: criterion,
+		),
+		progress: { ...loop.progress, idleTurns: 0, doneClaim: false, needsInput: false, updatedAt: now },
+		stopReason: undefined,
+		stopDetail: undefined,
+		updatedAt: now,
+	};
+}
+
 /** `approved` is the only terminal success state; everything else needs review. */
 export function isUnfinishedLoop(loop: LoopState): boolean {
 	return loop.status !== "approved";

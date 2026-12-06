@@ -184,3 +184,25 @@ test("readLoopIndex normalizes missing fields", () => {
 	assert.equal(entry.name, "loop");
 	assert.equal(entry.updatedAt, entry.createdAt);
 });
+
+test("excludes cover a session started in a subdirectory", () => {
+	const dir = tempDir(true);
+	const sub = join(dir, "sub");
+	mkdirSync(sub, { recursive: true });
+	ensureLoopExcludes(sub);
+	const exclude = readFileSync(join(dir, ".git", "info", "exclude"), "utf8");
+	// A pattern with a separator is anchored at the repository root, so it needs
+	// the working directory's prefix to match `sub/.pi/loop/`.
+	assert.match(exclude, new RegExp(`^sub/${CONFIG_DIR_NAME}/loop/$`, "m"));
+	assert.match(exclude, new RegExp(`^sub/${CONFIG_DIR_NAME}/plans/$`, "m"));
+});
+
+test("the same directory is not appended twice, and a root session still excludes the root", () => {
+	const dir = tempDir(true);
+	ensureLoopExcludes(dir);
+	ensureLoopExcludes(dir);
+	const exclude = readFileSync(join(dir, ".git", "info", "exclude"), "utf8");
+	const lines = exclude.split("\n").filter((line) => line.includes(CONFIG_DIR_NAME));
+	assert.equal(new Set(lines).size, lines.length);
+	assert.match(exclude, new RegExp(`^${CONFIG_DIR_NAME}/loop/$`, "m"));
+});

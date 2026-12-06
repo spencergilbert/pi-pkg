@@ -5,6 +5,8 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import test, { after } from "node:test";
 
+import { CONFIG_DIR_NAME } from "@earendil-works/pi-coding-agent";
+
 import {
 	applyCheckResult,
 	checkDigest,
@@ -293,4 +295,19 @@ test("runLoopChecks leaves judged criteria untouched", async () => {
 	assert.deepEqual(report.criteria, [judged]);
 	assert.deepEqual(report.ran, []);
 	assert.equal(report.allDone, false);
+});
+
+test("a runtime mirror in a subdirectory is not a working-tree change", async () => {
+	const dir = tempDir(true);
+	execFileSync("git", ["config", "core.excludesFile", "/dev/null"], { cwd: dir });
+	writeFileSync(join(dir, "a.txt"), "a");
+	const clean = await fingerprintTree(dir);
+
+	mkdirSync(join(dir, "sub", CONFIG_DIR_NAME, "loop"), { recursive: true });
+	writeFileSync(join(dir, "sub", CONFIG_DIR_NAME, "loop", "loop.json"), "{}\n");
+	const withMirror = await fingerprintTree(dir);
+	assert.equal(withMirror, clean);
+
+	writeFileSync(join(dir, "sub", "real.txt"), "real\n");
+	assert.notEqual(await fingerprintTree(dir), clean);
 });

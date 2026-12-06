@@ -6,6 +6,7 @@ import {
 	buildCriteriaFromEdits,
 	createLoop,
 	criteriaFromChecks,
+	resumeLoop,
 	doneCount,
 	isUnfinishedLoop,
 	LOOP_ENTRY_TYPE,
@@ -245,4 +246,43 @@ test("status helpers are total", () => {
 	assert.equal(stopReasonLabel("repeated_failure"), "same check failed repeatedly");
 	assert.equal(isUnfinishedLoop(createLoop("x", { now: NOW })), true);
 	assert.equal(isUnfinishedLoop({ ...createLoop("x", { now: NOW }), status: "approved" }), false);
+});
+
+test("resuming a turn-capped loop grants another window", () => {
+	const base = { ...createLoop("ship it", { now: NOW }), status: "stopped" as const, turn: 40, stopReason: "turn_cap" as const };
+	const resumed = resumeLoop(base, NOW + 1);
+	assert.equal(resumed.status, "active");
+	assert.equal(resumed.turn, 40, "the counter is history, not something to rewind");
+	assert.equal(resumed.brakes.maxTurns, 80);
+	assert.equal(resumed.stopReason, undefined);
+});
+
+test("resuming does not touch brakes that did not fire", () => {
+	const base = { ...createLoop("ship it", { now: NOW }), status: "paused" as const, turn: 7 };
+	const resumed = resumeLoop(base, NOW + 1);
+	assert.equal(resumed.brakes.maxTurns, base.brakes.maxTurns);
+	assert.equal(resumed.brakes.noProgressTurns, base.brakes.noProgressTurns);
+});
+
+test("resuming restarts the consecutive counters but keeps their evidence", () => {
+	const loop = createLoop("ship it", { now: NOW });
+	const criterion: LoopCriterion = {
+		id: "c1",
+		text: "tests pass",
+		kind: "check",
+		check: "npm test",
+		met: false,
+		lastCheck: {
+			at: NOW,
+			exitCode: 1,
+			durationMs: 5,
+			digest: "abc",
+			tail: "1 failing",
+			identicalFailures: 3,
+		},
+	};
+	const resumed = resumeLoop({ ...loop, status: "stopped", criteria: [criterion], progress: { ...loop.progress, idleTurns: 2 } }, NOW + 1);
+	assert.equal(resumed.progress.idleTurns, 0);
+	assert.equal(resumed.criteria[0]?.lastCheck?.identicalFailures, 0);
+	assert.equal(resumed.criteria[0]?.lastCheck?.tail, "1 failing");
 });

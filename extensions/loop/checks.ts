@@ -54,7 +54,16 @@ const MAX_GIT_OUTPUT_BYTES = 32 * 1024 * 1024;
 const GIT_TIMEOUT_MS = 30_000;
 const ANSI_PATTERN = /\u001b(?:\[[0-?]*[ -/]*[@-~]|\][^\u0007]*\u0007|[@-_])/g;
 /** Runtime state never counts as a working-tree change. */
-const RUNTIME_PREFIXES = [`${CONFIG_DIR_NAME}/loop/`];
+/**
+ * Matched anywhere in the path, not just at the start: a session started in a
+ * subdirectory mirrors to `sub/.pi/loop/`, which a prefix test would miss and
+ * then report as a working-tree change on every settle.
+ */
+const RUNTIME_MARKER = `/${CONFIG_DIR_NAME}/loop/`;
+
+function isRuntimePath(path: string): boolean {
+	return `/${path}`.includes(RUNTIME_MARKER);
+}
 
 /** One execution of a check command. */
 export interface CheckResult {
@@ -289,7 +298,7 @@ function omitRuntimePaths(status: string): string {
 		const renamed = code.startsWith("R") || code.startsWith("C");
 		const original = renamed ? fields[i + 1] : undefined;
 		if (renamed) i += 1;
-		if (RUNTIME_PREFIXES.some((prefix) => path.startsWith(prefix) || original?.startsWith(prefix))) continue;
+		if (isRuntimePath(path) || (original !== undefined && isRuntimePath(original))) continue;
 		kept.push(field);
 		if (original !== undefined) kept.push(original);
 	}

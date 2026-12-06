@@ -105,6 +105,7 @@ import {
 	criterionDone,
 	doneCount,
 	isUnfinishedLoop,
+	resumeLoop,
 	LOOP_ENTRY_TYPE,
 	LOOP_STATE_VERSION,
 	LOOP_UI_MESSAGE_TYPE,
@@ -312,6 +313,8 @@ export default function loopExtension(pi: ExtensionAPI) {
 	let runLoop: LoopState | null = null;
 	/** Tool calls in the current run; fallback progress signal for judged loops. */
 	let runToolCalls = 0;
+/** The check run in flight, so pause and shutdown can cut it short. */
+let runningChecks: AbortController | null = null;
 	/** Set when a draft is approved mid-run, so that run joins the loop. */
 	let activatedLoopId: string | null = null;
 	const excludesEnsured = new Set<string>();
@@ -479,17 +482,8 @@ export default function loopExtension(pi: ExtensionAPI) {
 
 	function setStatus(ctx: ExtensionContext, status: LoopState["status"]): void {
 		if (!loop) return;
-		const resuming = status === "active";
-		const now = Date.now();
-		loop = {
-			...loop,
-			status,
-			stopReason: resuming ? undefined : loop.stopReason,
-			stopDetail: resuming ? undefined : loop.stopDetail,
-			// A new run makes its own claims and asks its own questions.
-			progress: resuming ? { ...loop.progress, doneClaim: false, needsInput: false, updatedAt: now } : loop.progress,
-			updatedAt: now,
-		};
+		// Resume reopens the brake that fired; every other status is a plain move.
+		loop = status === "active" ? resumeLoop(loop) : { ...loop, status, updatedAt: Date.now() };
 		appendEntry("set", { loopId: loop.id, loop });
 		mirrorCurrent(ctx);
 		syncTools();
@@ -677,7 +671,14 @@ export default function loopExtension(pi: ExtensionAPI) {
 	}
 
 	pi.on("session_start", async (_event, ctx) => {
+		runningChecks = null;
 		reconstruct(ctx);
+	});
+
+	// Shutdown must not wait out a check's timeout either.
+	pi.on("session_shutdown", () => {
+		runningChecks?.abort();
+		runningChecks = null;
 	});
 
 	pi.on("session_tree", async (_event, ctx) => {
@@ -723,19 +724,28 @@ export default function loopExtension(pi: ExtensionAPI) {
 
 		let criteria: LoopCriterion[] | undefined;
 		let transition: CheckTransition | null = null;
+		// Pause and shutdown abort this controller, so a running check dies with
+		// the run instead of holding the settle boundary for its full timeout.
+		const controller = new AbortController();
+		runningChecks = controller;
 		if (
 			event.outcome === "completed" &&
 			pendingMessages === 0 &&
 			current.criteria.some((criterion) => criterion.kind === "check" && criterion.check)
 		) {
 			try {
-				const report: LoopCheckReport = await runLoopChecks(current, { cwd: ctx.cwd });
+				const report: LoopCheckReport = await runLoopChecks(current, {
+					cwd: ctx.cwd,
+					signal: controller.signal,
+				});
 				// A command may have paused, edited, or replaced the loop while checks ran.
 				if (!loop || loop.id !== current.id || loop.status !== "active") return;
 				criteria = report.criteria;
 				transition = checkTransition(report.criteria, current.brakes.identicalFailures);
 			} catch (error) {
 				ctx.ui.notify(`loop: checks could not run: ${error instanceof Error ? error.message : String(error)}`, "error");
+			} finally {
+				if (runningChecks === controller) runningChecks = null;
 			}
 		}
 
@@ -830,7 +840,8 @@ export default function loopExtension(pi: ExtensionAPI) {
 						return;
 					}
 					setStatus(ctx, "paused");
-					// A pause that lands mid-run must stop that run, not wait for it.
+					// A pause that lands mid-run must stop that run and its checks, not wait.
+					runningChecks?.abort();
 					if (!ctx.isIdle()) ctx.abort();
 					return;
 				}
@@ -868,6 +879,7 @@ export default function loopExtension(pi: ExtensionAPI) {
 					}
 					const cleared = loop;
 					loop = null;
+					runningChecks?.abort();
 					appendEntry("clear", { loopId: cleared.id, loop: null });
 					syncTools();
 					refreshStatus(ctx);
