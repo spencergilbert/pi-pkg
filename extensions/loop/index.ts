@@ -25,7 +25,11 @@
  * While a loop is current the footer carries one status line derived from
  * state — `name · status · turn N/M · criteria met · last check` — refreshed
  * only when the state changes, never by a ticker. Stopping or reaching review
- * writes one notification; a continuing turn stays quiet. The notify
+ * writes one notification; a continuing turn stays quiet. With a
+ * ready-for-review loop, `/loop` opens a selector of the next actions; Close
+ * comes first and Approve last, so a stray Enter dismisses instead of
+ * approving a terminal state. Non-interactive sessions get the summary
+ * instead of the selector. The notify
  * extension keeps the final assistant text as its body and fires on
  * `agent_settled`, so a loop's continuations do not notify. Pausing while a
  * run is in flight aborts that run: otherwise the model keeps working with
@@ -435,6 +439,38 @@ export default function loopExtension(pi: ExtensionAPI) {
 		showMessage(lines.join("\n"));
 	}
 
+	/**
+	 * `/loop` on a reviewable loop offers the actions instead of a bare summary.
+	 * Close is first and Approve last: approval is terminal, so Enter must not
+	 * be one keypress away from it.
+	 */
+	async function showReviewPrompt(ctx: ExtensionContext): Promise<void> {
+		const current = loop;
+		if (!current || current.status !== "ready_for_review" || !ctx.hasUI) {
+			showSummary(ctx);
+			return;
+		}
+		const choice = await ctx.ui.select(
+			`Loop ${displayName(ctx, current)} is ready for review (${doneCount(current)}/${current.criteria.length} criteria met).`,
+			["Close", "Resume (another turn)", "Edit contract", "Approve (terminal)"],
+		);
+		if (!loop || loop.id !== current.id) return;
+		switch (choice) {
+			case "Approve (terminal)":
+				approveLoop(ctx);
+				return;
+			case "Resume (another turn)":
+				setStatus(ctx, "active");
+				queueContinuationRun(ctx);
+				return;
+			case "Edit contract":
+				await editLoop(ctx);
+				return;
+			default:
+				showSummary(ctx);
+		}
+	}
+
 	function setStatus(ctx: ExtensionContext, status: LoopState["status"]): void {
 		if (!loop) return;
 		const resuming = status === "active";
@@ -766,7 +802,7 @@ export default function loopExtension(pi: ExtensionAPI) {
 			const command = parseLoopArgs(args);
 			switch (command.verb) {
 				case "status":
-					showSummary(ctx);
+					await showReviewPrompt(ctx);
 					return;
 				case "edit":
 					await editLoop(ctx);

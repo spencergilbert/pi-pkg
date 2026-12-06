@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 
-import { harness, LOOP_TOOLS } from "./loop-harness.ts";
+import { harness, LOOP_TOOLS, type Harness } from "./loop-harness.ts";
 import { LOOP_ENTRY_TYPE, LOOP_STATE_VERSION } from "../extensions/loop/state.ts";
 
 test("loop tools register inactive and start with no active loop tools", (t) => {
@@ -208,4 +208,77 @@ test("restoring a branch pauses the tool set to match that branch", async (t) =>
 
 	assert.equal((await h.snapshot()).status, "paused");
 	assert.deepEqual(h.getActiveTools(), []);
+});
+
+async function reviewLoop(h: Harness): Promise<void> {
+	await h.command('fix the bug --check "true"');
+	await h.startRun();
+	await h.settle();
+	assert.equal((await h.snapshot()).status, "ready_for_review");
+}
+
+test("the review status view offers actions, Close first and Approve last", async (t) => {
+	const h = harness({ hasUI: true, select: "Close" });
+	t.after(h.cleanup);
+	await reviewLoop(h);
+
+	await h.command("status");
+	assert.equal(h.dialogs.length, 1, "a selector is shown");
+	assert.deepEqual(h.dialogs[0].options, [
+		"Close",
+		"Resume (another turn)",
+		"Edit contract",
+		"Approve (terminal)",
+	]);
+	assert.match(h.dialogs[0].title, /ready for review \(1\/1 criteria met\)/);
+
+	assert.equal((await h.snapshot()).status, "ready_for_review", "Close leaves the loop in review");
+	assert.match(h.messages.at(-1)?.message.content ?? "", /Commands: \/loop approve/);
+});
+
+test("cancelling the selector falls back to the summary", async (t) => {
+	const h = harness({ hasUI: true, select: undefined });
+	t.after(h.cleanup);
+	await reviewLoop(h);
+
+	await h.command("status");
+	assert.equal(h.dialogs.length, 1);
+	assert.equal((await h.snapshot()).status, "ready_for_review");
+	assert.match(h.messages.at(-1)?.message.content ?? "", /ready for review/);
+});
+
+test("approving from the selector approves the loop", async (t) => {
+	const h = harness({ hasUI: true, select: "Approve (terminal)" });
+	t.after(h.cleanup);
+	await reviewLoop(h);
+
+	await h.command("status");
+	const approved = await h.snapshot();
+	assert.equal(approved.status, "approved");
+	assert.equal(approved.criteria[0].approved, false, "a check criterion is met, not user-approved");
+	assert.deepEqual(h.getActiveTools(), []);
+	assert.match(h.messages.at(-1)?.message.content ?? "", /approved/);
+});
+
+test("resuming from the selector starts a continuation turn", async (t) => {
+	const h = harness({ hasUI: true, select: "Resume (another turn)" });
+	t.after(h.cleanup);
+	await reviewLoop(h);
+
+	await h.command("status");
+	assert.equal((await h.snapshot()).status, "active");
+	const sent = h.messages.at(-1);
+	assert.equal(sent?.message.customType, "loop-continuation");
+	assert.equal(sent?.options.triggerTurn, true);
+});
+
+test("the status view stays a summary without a UI", async (t) => {
+	const h = harness();
+	t.after(h.cleanup);
+	await reviewLoop(h);
+
+	await h.command("status");
+	assert.equal(h.dialogs.length, 0, "no selector in non-interactive mode");
+	assert.equal((await h.snapshot()).status, "ready_for_review");
+	assert.match(h.messages.at(-1)?.message.content ?? "", /Commands: \/loop approve/);
 });

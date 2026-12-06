@@ -52,6 +52,7 @@ export interface FakeContext {
 	abort(): void;
 	ui: {
 		notify(message: string, level?: string): void;
+		select(title: string, options: string[]): Promise<string | undefined>;
 		confirm(title: string, body: string): Promise<boolean>;
 		editor(title: string, text: string): Promise<string | undefined>;
 		setStatus(id: string, text: string | undefined): void;
@@ -73,6 +74,8 @@ export interface HarnessOptions {
 	confirm?: boolean | ((title: string, body: string) => boolean);
 	/** Value returned by `ui.editor`; a function is called per invocation. */
 	editor?: string | undefined | ((title: string, text: string) => string | undefined);
+	/** Choice returned by `ui.select`; a function is called per invocation. */
+	select?: string | undefined | ((title: string, options: string[]) => string | undefined);
 	/** Working directory; a fresh temporary one by default. */
 	cwd?: string;
 }
@@ -89,6 +92,8 @@ export interface Harness {
 	tools: Map<string, FakeTool>;
 	notifications: Array<{ message: string; level?: string }>;
 	messages: SentMessage[];
+	/** Selector prompts shown by the extension, in order. */
+	dialogs: Array<{ title: string; options: string[] }>;
 	tool(name: string): FakeTool | undefined;
 	getStatus(id: string): string | undefined;
 	getActiveTools(): string[];
@@ -123,6 +128,7 @@ export function harness(options: HarnessOptions = {}): Harness {
 	const entries: unknown[] = [];
 	const notifications: Array<{ message: string; level?: string }> = [];
 	const messages: SentMessage[] = [];
+	const dialogs: Array<{ title: string; options: string[] }> = [];
 	const statuses = new Map<string, string | undefined>();
 	let active: string[] = [];
 	let idle = true;
@@ -130,6 +136,7 @@ export function harness(options: HarnessOptions = {}): Harness {
 
 	const confirmAnswer = options.confirm ?? true;
 	const editorAnswer = options.editor;
+	const selectAnswer = options.select;
 
 	const pi = {
 		registerTool(definition: FakeTool) {
@@ -164,6 +171,10 @@ export function harness(options: HarnessOptions = {}): Harness {
 		ui: {
 			notify(message: string, level?: string) {
 				notifications.push({ message, level });
+			},
+			async select(title: string, selectOptions: string[]) {
+				dialogs.push({ title, options: [...selectOptions] });
+				return typeof selectAnswer === "function" ? selectAnswer(title, selectOptions) : selectAnswer;
 			},
 			async confirm(title: string, body: string) {
 				return typeof confirmAnswer === "function" ? confirmAnswer(title, body) : confirmAnswer;
@@ -230,6 +241,7 @@ export function harness(options: HarnessOptions = {}): Harness {
 		tools,
 		notifications,
 		messages,
+		dialogs,
 		tool: (name: string) => tools.get(name),
 		getStatus: (id: string) => statuses.get(id),
 		getActiveTools: () => [...active],
