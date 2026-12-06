@@ -386,3 +386,34 @@ test("a spawn that fails asynchronously is reported, not fatal", async () => {
 	assert.match(injected[0] ?? "", /spawn pi ENOENT/);
 	assert.equal(JSON.parse(usage[0] ?? "{}").outcome, "failed");
 });
+
+test("a reviewer that stops itself is partial, not complete", async () => {
+	const { host, injected, injectedOpts, usage } = fake({
+		reviewer: () => ({
+			code: 0,
+			stderr: "",
+			records: [
+				{
+					type: "message_end",
+					message: { role: "assistant", content: [{ type: "text", text: "### P1 — one finding" }], stopReason: "stop" },
+				},
+				{ type: "agent_settled", aborted: true },
+			],
+		}),
+	});
+	await runReview(host, "");
+	assert.match(injected[0] ?? "", /### P1 — one finding/);
+	assert.match(injected[0] ?? "", /The reviewer stopped before finishing; the findings above may be incomplete\./);
+	assert.doesNotMatch(injected[0] ?? "", /\*\*The review was cancelled\*\*/);
+	assert.equal(injectedOpts[0]?.triggerTurn, true);
+	assert.equal(JSON.parse(usage[0] ?? "{}").outcome, "aborted");
+});
+
+test("a self-aborted reviewer with no findings did not complete", async () => {
+	const { host, injected } = fake({
+		reviewer: () => ({ code: 0, stderr: "", records: [{ type: "agent_settled", aborted: true }] }),
+	});
+	await runReview(host, "");
+	assert.match(injected[0] ?? "", /\*\*The review did not complete\*\* — the reviewer stopped before finishing\./);
+	assert.match(injected[0] ?? "", /Reviewer session: `/);
+});

@@ -308,6 +308,18 @@ export async function runReview(host: ReviewHost, argsText: string): Promise<voi
 			);
 			return;
 		}
+		if (progress.aborted) {
+			// The child stopped itself — a SIGINT to the process group, or a
+			// provider abort — which our own controller never sees. Whatever it
+			// wrote first is still short, so it is partial, not complete.
+			outcome = "aborted";
+			const trigger = findings !== undefined && !args.quiet;
+			const body = findings
+				? `${findings}\n\n---\nThe reviewer stopped before finishing; the findings above may be incomplete.${where}${trigger ? TRIAGE : ""}`
+				: `**The review did not complete** — the reviewer stopped before finishing.${where}`;
+			host.inject(findingsMessage(spec, changeset, body), { triggerTurn: trigger });
+			return;
+		}
 		if (findings) {
 			const trigger = !args.quiet;
 			outcome = "ok";
