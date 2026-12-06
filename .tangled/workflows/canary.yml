@@ -21,3 +21,5 @@ steps:
     command: "npm update --no-audit --no-fund"
   - name: "Typecheck extensions"
     command: "npm run typecheck"
+  - name: "Run tests"
+    command: "npm test"

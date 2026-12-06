@@ -19,3 +19,5 @@ steps:
     command: "npm ci --no-audit --no-fund"
   - name: "Typecheck extensions"
     command: "npm run typecheck"
+  - name: "Run tests"
+    command: "npm test"

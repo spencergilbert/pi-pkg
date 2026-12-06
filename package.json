@@ -4,6 +4,7 @@
   "private": true,
   "description": "Personal Pi package — extensions, skills, prompts, and themes",
   "license": "Apache-2.0",
+  "type": "module",
   "author": "Spencer Gilbert <me@spencergilbert.dev> (https://spencergilbert.dev)",
   "homepage": "https://tangled.org/spencergilbert.dev/pi-pkg",
   "repository": {
@@ -28,7 +29,8 @@
     "CHANGELOG.md"
   ],
   "scripts": {
-    "typecheck": "tsc --noEmit"
+    "typecheck": "tsc --noEmit",
+    "test": "node --test test/*.test.ts"
   },
   "pi": {
     "extensions": [
