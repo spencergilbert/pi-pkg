@@ -239,3 +239,28 @@ test("reload rebuilds the loop from the branch without starting a run", (t) => {
 		assert.deepEqual(h.getActiveTools(), []);
 	})();
 });
+
+test("editing a ready-for-review contract demotes it to draft", (t) => {
+	const h = harness({
+		hasUI: true,
+		editor: (_title, text) => {
+			const state = JSON.parse(text);
+			state.criteria[0].text = "a changed criterion";
+			return JSON.stringify(state);
+		},
+	});
+	t.after(h.cleanup);
+
+	return (async () => {
+		await h.command('fix it --check "true"');
+		await h.startRun();
+		await h.settle();
+		await h.settle();
+		assert.equal((await h.snapshot()).status, "ready_for_review");
+
+		await h.command("edit");
+		// The contract changed, so its checks are unproven again: approving it
+		// now would accept a contract whose checks never ran.
+		assert.equal((await h.snapshot()).status, "draft");
+	})();
+});

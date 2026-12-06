@@ -613,7 +613,10 @@ let runningChecks: AbortController | null = null;
 			name: parsed.name,
 			request: parsed.request,
 			criteria: parsed.criteria,
-			status: current.status === "draft" ? "active" : current.status,
+			// A changed contract is an unapproved one: keeping ready_for_review
+			// would let `/loop approve` accept checks that never ran against the
+			// edited criteria. Demoting straight to active would do the same.
+			status: current.status === "ready_for_review" ? "draft" : current.status === "draft" ? "active" : current.status,
 			updatedAt: Date.now(),
 		};
 		appendEntry("set", { loopId: loop.id, loop });
@@ -621,6 +624,8 @@ let runningChecks: AbortController | null = null;
 		syncTools();
 		refreshStatus(ctx);
 		showMessage(summary(ctx, loop));
+		// A draft needs criteria from the model and a confirmation from the human.
+		if (loop.status === "draft" && ctx.hasUI) queuePlanningRun(ctx);
 	}
 
 	function approveLoop(ctx: ExtensionContext): void {
