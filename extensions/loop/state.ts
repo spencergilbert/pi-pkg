@@ -18,6 +18,7 @@ export const DEFAULT_NO_PROGRESS_TURNS = 3;
 export const DEFAULT_IDENTICAL_FAILURES = 3;
 export const MAX_REQUEST_CHARS = 4_000;
 export const MAX_NAME_CHARS = 60;
+export const MAX_CRITERIA = 20;
 const SLUG_MAX_CHARS = 40;
 
 export type LoopStatus = "draft" | "active" | "paused" | "stopped" | "ready_for_review" | "approved";
@@ -193,7 +194,7 @@ export function validateRequest(request: string): string {
 	return trimmed;
 }
 
-function validateName(name: string): string {
+export function validateLoopName(name: string): string {
 	const trimmed = name.trim();
 	if (!trimmed) throw new Error("loop name must not be empty");
 	return trimmed.slice(0, MAX_NAME_CHARS);
@@ -291,6 +292,8 @@ export function normalizeLoop(value: unknown, fallbackNow = Date.now()): LoopSta
 	const criteria = Array.isArray(raw.criteria)
 		? raw.criteria.map(normalizeCriterion).filter((criterion): criterion is LoopCriterion => criterion !== null)
 		: [];
+	// Invariant: a running loop always has an approved contract.
+	const effectiveStatus = status === "active" && criteria.length === 0 ? "draft" : status;
 	const stopReason = isStopReason(raw.stopReason) ? raw.stopReason : undefined;
 	const approvedAt = raw.approvedAt === undefined ? undefined : timestampOr(raw.approvedAt, fallbackNow);
 	return {
@@ -299,7 +302,7 @@ export function normalizeLoop(value: unknown, fallbackNow = Date.now()): LoopSta
 		shortId: id.slice(0, 8),
 		name,
 		request,
-		status,
+		status: effectiveStatus,
 		createdAt,
 		updatedAt: timestampOr(raw.updatedAt, createdAt),
 		approvedAt,
@@ -309,31 +312,39 @@ export function normalizeLoop(value: unknown, fallbackNow = Date.now()): LoopSta
 		criteria,
 		progress: normalizeProgress(raw.progress, createdAt),
 		brakes: normalizeBrakes(raw.brakes),
-		stopReason: status === "stopped" ? stopReason : undefined,
-		stopDetail: status === "stopped" ? nonEmpty(raw.stopDetail) : undefined,
+		stopReason: effectiveStatus === "stopped" ? stopReason : undefined,
+		stopDetail: effectiveStatus === "stopped" ? nonEmpty(raw.stopDetail) : undefined,
 	};
 }
 
-/** A new loop always starts as a draft: criteria are approved in a later step. */
-export function createLoop(requestInput: string, options: { name?: string; now?: number } = {}): LoopState {
+/** A new loop is a draft unless the user supplied check criteria. */
+export function createLoop(
+	requestInput: string,
+	options: { name?: string; checks?: string[]; maxTurns?: number; now?: number } = {},
+): LoopState {
 	const request = validateRequest(requestInput);
 	const now = options.now ?? Date.now();
 	const id = randomUUID();
+	const criteria = criteriaFromChecks(options.checks ?? []);
+	const maxTurns = options.maxTurns ?? DEFAULT_MAX_TURNS;
+	if (!Number.isInteger(maxTurns) || maxTurns <= 0) {
+		throw new Error(`loop max-turns must be a positive integer, got ${JSON.stringify(options.maxTurns)}`);
+	}
 	return {
 		version: LOOP_STATE_VERSION,
 		id,
 		shortId: id.slice(0, 8),
-		name: options.name === undefined ? slugify(request) : validateName(options.name),
+		name: options.name === undefined ? slugify(request) : validateLoopName(options.name),
 		request,
-		status: "draft",
+		status: criteria.length > 0 ? "active" : "draft",
 		createdAt: now,
 		updatedAt: now,
 		turn: 0,
 		tokensUsed: 0,
 		continuationCount: 0,
-		criteria: [],
+		criteria,
 		progress: emptyProgress(now),
-		brakes: defaultBrakes(),
+		brakes: { ...defaultBrakes(), maxTurns },
 	};
 }
 
@@ -407,6 +418,64 @@ export function metCount(loop: LoopState): number {
 	return loop.criteria.filter((criterion) => criterion.met).length;
 }
 
+/** Met by a check, or approved as a judged criterion by the user. */
+export function doneCount(loop: LoopState): number {
+	return loop.criteria.filter((criterion) => criterion.met || (criterion.kind === "judged" && criterion.approved)).length;
+}
+
+/** User-editable part of a criterion. Results and evidence are not editable. */
+export interface CriterionEdit {
+	id?: string;
+	text: string;
+	kind: CriterionKind;
+	check?: string;
+}
+
+/** `--check` flags become check criteria; supplying one freezes the contract. */
+export function criteriaFromChecks(checks: string[]): LoopCriterion[] {
+	if (checks.length > MAX_CRITERIA) {
+		throw new Error(`too many --check flags: ${checks.length} (limit ${MAX_CRITERIA})`);
+	}
+	return checks.map((command) => {
+		const check = command.trim();
+		if (!check) throw new Error("--check must not be empty");
+		return { id: randomUUID(), text: check, kind: "check" as const, check, met: false };
+	});
+}
+
+/**
+ * Validate user-edited criteria and carry evidence forward for unchanged
+ * definitions. A changed definition (text, kind, or command) is a new check:
+ * its result, evidence, and approval are dropped.
+ */
+export function buildCriteriaFromEdits(existing: LoopCriterion[], edits: CriterionEdit[]): LoopCriterion[] {
+	if (edits.length === 0) throw new Error("a loop needs at least one criterion");
+	if (edits.length > MAX_CRITERIA) {
+		throw new Error(`too many criteria: ${edits.length} (limit ${MAX_CRITERIA})`);
+	}
+	const seen = new Set<string>();
+	return edits.map((edit) => {
+		const text = typeof edit.text === "string" ? edit.text.trim() : "";
+		if (!text) throw new Error("criterion text must not be empty");
+		if (edit.kind !== "check" && edit.kind !== "judged") {
+			throw new Error(`criterion ${JSON.stringify(text)} has unknown kind ${JSON.stringify(edit.kind)}; use "check" or "judged"`);
+		}
+		const check = edit.kind === "check" ? (typeof edit.check === "string" ? edit.check.trim() : "") : undefined;
+		if (edit.kind === "check" && !check) {
+			throw new Error(`check criterion ${JSON.stringify(text)} has no command`);
+		}
+		if (edit.kind === "judged" && edit.check) {
+			throw new Error(`judged criterion ${JSON.stringify(text)} must not carry a check command`);
+		}
+		const old = edit.id ? existing.find((criterion) => criterion.id === edit.id) : undefined;
+		const id = old?.id ?? randomUUID();
+		if (seen.has(id)) throw new Error(`duplicate criterion id ${JSON.stringify(id)}`);
+		seen.add(id);
+		if (old && old.kind === edit.kind && old.text === text && old.check === check) return old;
+		return { id, text, kind: edit.kind, check, met: false };
+	});
+}
+
 export function statusLabel(status: LoopStatus): string {
 	switch (status) {
 		case "draft":
@@ -445,7 +514,7 @@ export function stopReasonLabel(reason: LoopStopReason): string {
 export function statusHint(loop: LoopState): string {
 	switch (loop.status) {
 		case "draft":
-			return "no approved criteria yet";
+			return "waiting for the criteria to be approved";
 		case "active":
 			return "continuing until the criteria are met";
 		case "paused":
@@ -462,14 +531,15 @@ export function statusHint(loop: LoopState): string {
 export function commandsFor(loop: LoopState): string {
 	switch (loop.status) {
 		case "draft":
-			return "Commands: /loop clear";
+			return "Commands: /loop edit, /loop clear";
 		case "approved":
 			return "Commands: /loop clear";
+		case "ready_for_review":
+			return "Commands: /loop approve, /loop resume, /loop edit, /loop clear";
 		case "paused":
 		case "stopped":
-		case "ready_for_review":
-			return "Commands: /loop resume, /loop clear";
+			return "Commands: /loop resume, /loop edit, /loop clear";
 		case "active":
-			return "Commands: /loop pause, /loop clear";
+			return "Commands: /loop pause, /loop edit, /loop clear";
 	}
 }
