@@ -78,4 +78,4 @@ glab mr approvers <iid>
 - **Merge with `--sha`.** `glab mr merge <iid> --sha <reviewed-head>` aborts if the source branch moved since the commits were read — the guard a plain merge lacks. Prefer the platform's own merge or squash (`-s`, `--squash-before-merge`) over rewriting the branch locally, and use `--auto-merge` instead of babysitting pipelines.
 - **Once a human has reviewed, add commits instead of rewriting.** If discussions or approvals exist, push follow-up commits so anchored comments survive. Rebasing or amending an unreviewed MR of your own is fair game; when reviews exist but someone asked for a rewrite, ask.
 - **`glab mr rebase <iid>` rebases server-side** and is the safer way to move an unreviewed branch onto its target than a local force push.
-- **When you do force push, `git push --force-with-lease`**, never plain `--force`.
+- **When you do force push, `git push --force-with-lease`**, never plain `--force`. Under `jj`, `jj git push` already works that way — the remote moves only if it still matches what jj last fetched.

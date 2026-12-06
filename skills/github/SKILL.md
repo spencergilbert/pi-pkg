@@ -43,5 +43,5 @@ gh pr view <n> --json reviewDecision,reviews
 - **Once a human has reviewed, add commits instead of rewriting.** If `reviews` is non-empty, or `reviewDecision` is `CHANGES_REQUESTED` or `APPROVED`, push follow-up commits so the incremental diff and each anchored review comment survive. Squash at the end, or let the merge button squash.
 - **An unreviewed, own-work PR is fair game.** Empty `reviews` with `REVIEW_REQUIRED` means nobody has looked yet: rebasing onto the base branch or amending is safe.
 - **Ask instead of guessing** when reviews exist but the reviewer has asked for a rewrite, or when the repo requires linear history.
-- **When it is authorized, `git push --force-with-lease`**, never plain `--force`: it aborts if the remote moved since your last fetch instead of silently dropping someone's commits.
+- **When it is authorized, `git push --force-with-lease`**, never plain `--force`: it aborts if the remote moved since your last fetch instead of silently dropping someone's commits. Under `jj`, `jj git push` already works that way — the remote moves only if it still matches what jj last fetched.
 - **`gh pr merge` is not a force push.** Prefer the platform's own merge/squash over rewriting the branch locally.

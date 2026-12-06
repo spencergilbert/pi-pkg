@@ -4,6 +4,8 @@ All notable changes to pi-pkg are documented here. Versions match the Git tags.
 
 ## Unreleased
 
+* The `commit` skill works in jj workspaces: it probes `jj root` before `git rev-parse`, so a colocated repository commits through `jj commit` or `jj describe` — paths for a partial commit, `jj log -r @- --no-graph -T description` to read it back — instead of staging through the index and moving HEAD behind jj's back. Style discovery is unchanged apart from the jj form of the history read, and signing is documented as push-time `signing.behavior` rather than a per-commit flag. The `tangled`, `github`, and `gitlab` skills gain the jj spelling of the push they already describe (`jj git push`, force-with-lease by default).
+
 * Replaced the `goal` extension with `loop`: a durable request/criteria contract whose checks run in the harness, that stops at `ready_for_review` for human approval, and that mirrors its state into `.pi/loop/` while keeping session entries canonical. Old `goal` session entries are never read or migrated and stay inert; there is no `/goal` alias or `get_goal`/`create_goal`/`update_goal` compatibility layer.
 
 * `/loop` on a ready-for-review loop opens a selector for the next action — Close, resume, edit, or approve. Close is first and the terminal Approve last, so a stray Enter dismisses instead of accepting; non-interactive sessions still print the summary.

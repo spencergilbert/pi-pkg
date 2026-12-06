@@ -98,7 +98,7 @@ git remote set-url origin https://tangled.org/<repo-did>
 
 - **`no Git remote matches a Tangled repository record: ...; pass the repository as handle/repo`** — no remote in the checkout resolves, or the ones that looked Tangled failed verification (a custom knot host that disagrees with the record). Give the repository explicitly instead: `tg pr list handle/repo`, or `-R handle/repo`.
 - **`Error: accepts 1 arg(s), received 2`** — the repository is a flag on that subcommand, not a second positional. Record commands (`pr view|diff|comment|checkout|merge|update`, `issue view|comment|close|reopen|edit`) and every `pipeline` command except `list`/`status` take `-R`.
-- **`source commit ... is not the published tip of ...` / `confirm published source branch ...: retry once the source repository is available in the Git mirror`** — the branch is not pushed, or the mirror has not caught up. `git push`, wait, retry; `tg` never pushes.
+- **`source commit ... is not the published tip of ...` / `confirm published source branch ...: retry once the source repository is available in the Git mirror`** — the branch is not pushed, or the mirror has not caught up. `git push` (or `jj git push --bookmark <name>`), wait, retry; `tg` never pushes.
 - **`fork pull requests require --base; pass the target remote branch, for example --base upstream/main`** — a fork PR needs all three of `-R <target>`, `--source-repo <fork>`, and `-B <target remote branch>` after fetching the target.
 - **`base targets "main" but ticket targets "master"`** — `pr update -B` has to select the branch the PR already targets, not a new one.
 - **`target branch ... is published at ..., but local base ... cannot provide that commit`** — fetch the target remote before creating the PR.
