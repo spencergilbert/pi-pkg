@@ -67,6 +67,12 @@
  * read nor migrated: they remain inert in the log, so sessions that used the
  * old extension start with no loop and no continuation.
  *
+ * Deliberately excluded: a fresh-context evaluator (judged criteria are
+ * approved by the human instead), per-model behavior (one loop works the same
+ * on every model), a prose progress file (state is structured, with free-text
+ * summaries inside it), and a `/goal` alias. `--max-turns` defaults to 40 as a
+ * brake, not a target: the no-progress brake usually fires first.
+ *
  * Derived from [mitsuhiko/agent-stuff
  * `extensions/goal.ts`](https://github.com/mitsuhiko/agent-stuff/blob/main/extensions/goal.ts)
  * (Apache-2.0) — rewritten around a durable request/criteria contract,
