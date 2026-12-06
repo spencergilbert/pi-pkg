@@ -100,7 +100,7 @@ import {
 	type LoopEntryData,
 	type LoopState,
 } from "./state.ts";
-import { loopNotice, loopStatusLine, LOOP_STATUS_ID } from "./status.ts";
+import { loopNotice, loopStatusSegments, LOOP_STATUS_ID } from "./status.ts";
 import { deleteLoopMirror, ensureLoopExcludes, recentLoops, writeLoopMirror } from "./storage.ts";
 
 const RECENT_LOOP_LIMIT = 5;
@@ -346,7 +346,18 @@ export default function loopExtension(pi: ExtensionAPI) {
 
 	/** One footer line, rewritten only when the loop state changes. */
 	function refreshStatus(ctx: ExtensionContext): void {
-		ctx.ui.setStatus(LOOP_STATUS_ID, loop ? loopStatusLine(loop, displayName(ctx, loop)) : undefined);
+		ctx.ui.setStatus(LOOP_STATUS_ID, loop ? renderStatusLine(ctx, loop) : undefined);
+	}
+
+	/** The same line the plain formatter returns, colored with the active theme. */
+	function renderStatusLine(ctx: ExtensionContext, state: LoopState): string {
+		const theme = ctx.ui.theme;
+		return loopStatusSegments(state, displayName(ctx, state))
+			.map((segment) => {
+				const text = theme.fg(segment.tone, segment.text);
+				return segment.bold ? theme.bold(text) : text;
+			})
+			.join(theme.fg("dim", " · "));
 	}
 
 	function mirrorCurrent(ctx: ExtensionContext): void {
@@ -380,21 +391,24 @@ export default function loopExtension(pi: ExtensionAPI) {
 
 	function summary(ctx: ExtensionContext, state: LoopState): string {
 		const lines = [
-			`Loop ${displayName(ctx, state)}`,
-			`Status: ${statusLabel(state.status)} — ${statusHint(state)}`,
-			`Request: ${state.request}`,
-			`Criteria: ${doneCount(state)}/${state.criteria.length} met`,
-			`Turn: ${state.turn} / ${state.brakes.maxTurns}`,
+			`**Loop ${displayName(ctx, state)}** — ${statusLabel(state.status)}`,
+			`*${statusHint(state)}*`,
+			"",
+			`**Request:** ${state.request}`,
+			`**Turn:** ${state.turn} / ${state.brakes.maxTurns} · **Criteria:** ${doneCount(state)}/${state.criteria.length} met`,
 		];
 		for (const criterion of state.criteria) {
-			lines.push(`  [${criterionDone(criterion) ? "x" : " "}] ${criterionLabel(criterion)}`);
+			lines.push(`- ${criterionDone(criterion) ? "✓" : "○"} ${criterionLabel(criterion)}`);
 		}
-		if (state.progress.summary) lines.push(`Progress: ${state.progress.summary}`);
+		if (state.progress.summary) lines.push("", `**Progress:** ${state.progress.summary}`);
 		if (state.status === "stopped" && state.stopReason) {
-			lines.push(`Stopped: ${stopReasonLabel(state.stopReason)}${state.stopDetail ? ` — ${state.stopDetail}` : ""}`);
+			lines.push(
+				"",
+				`**Stopped:** ${stopReasonLabel(state.stopReason)}${state.stopDetail ? ` — ${state.stopDetail}` : ""}`,
+			);
 		}
-		if (state.approvedAt) lines.push(`Approved: ${formatTimestamp(state.approvedAt)}`);
-		lines.push("", commandsFor(state));
+		if (state.approvedAt) lines.push("", `**Approved:** ${formatTimestamp(state.approvedAt)}`);
+		lines.push("", `*${commandsFor(state)}*`);
 		return lines.join("\n");
 	}
 
@@ -405,12 +419,14 @@ export default function loopExtension(pi: ExtensionAPI) {
 		}
 		const recent = recentLoops(ctx.cwd, RECENT_LOOP_LIMIT);
 		if (recent.length === 0) {
-			showMessage(`No loop is active.\n\n${LOOP_USAGE}`);
+			showMessage(`**No loop is active.**\n\n${LOOP_USAGE}`);
 			return;
 		}
-		const lines = ["No loop is active.", "", "Recent loops:"];
+		const lines = ["**No loop is active.**", "", "**Recent loops:**"];
 		for (const entry of recent) {
-			lines.push(`  ${entry.name} (${entry.shortId}) — ${statusLabel(entry.status)} — ${formatTimestamp(entry.updatedAt)}`);
+			lines.push(
+				`- **${entry.name}** \`(${entry.shortId})\` — ${statusLabel(entry.status)} — ${formatTimestamp(entry.updatedAt)}`,
+			);
 		}
 		lines.push("", LOOP_USAGE);
 		showMessage(lines.join("\n"));
@@ -577,24 +593,24 @@ export default function loopExtension(pi: ExtensionAPI) {
 		syncTools();
 		refreshStatus(ctx);
 		const lines = [
-			`Loop ${displayName(ctx, loop)} approved.`,
+			`**Loop ${displayName(ctx, loop)} approved.**`,
 			"",
-			`Request: ${loop.request}`,
+			`**Request:** ${loop.request}`,
 			"",
-			"Criteria:",
+			"**Criteria:**",
 		];
 		for (const criterion of loop.criteria) {
-			lines.push(`  [${criterionDone(criterion) ? "x" : " "}] ${criterionLabel(criterion)}`);
+			lines.push(`- ${criterionDone(criterion) ? "✓" : "○"} ${criterionLabel(criterion)}`);
 			if (criterion.lastCheck) {
 				const tail = criterion.lastCheck.tail?.trim().split("\n").at(-1);
-				lines.push(`        exit ${criterion.lastCheck.exitCode}${tail ? ` — ${tail}` : ""}`);
+				lines.push(`  - exit ${criterion.lastCheck.exitCode}${tail ? ` — ${tail}` : ""}`);
 			} else if (criterion.evidence) {
-				lines.push(`        ${criterion.evidence}`);
+				lines.push(`  - ${criterion.evidence}`);
 			}
 		}
-		if (loop.progress.summary) lines.push("", `Progress: ${loop.progress.summary}`);
-		if (loop.progress.files.length > 0) lines.push(`Files: ${loop.progress.files.join(", ")}`);
-		lines.push("", `Turn: ${loop.turn} / ${loop.brakes.maxTurns}`);
+		if (loop.progress.summary) lines.push("", `**Progress:** ${loop.progress.summary}`);
+		if (loop.progress.files.length > 0) lines.push(`**Files:** ${loop.progress.files.join(", ")}`);
+		lines.push("", `**Turn:** ${loop.turn} / ${loop.brakes.maxTurns}`);
 		showMessage(lines.join("\n"));
 	}
 
