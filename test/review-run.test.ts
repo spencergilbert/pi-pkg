@@ -25,9 +25,18 @@ function jjTable(overrides: Record<string, ExecLike> = {}): Record<string, ExecL
 	};
 }
 
+interface FakeReviewer {
+	code: number | null;
+	/** Converted into one assistant `message_end` when `records` is absent. */
+	stdout?: string;
+	stderr: string;
+	stopReason?: string;
+	records?: Record<string, unknown>[];
+}
+
 interface FakeOptions {
 	vcs?: Record<string, ExecLike>;
-	reviewer?: (argv: string[]) => ExecLike;
+	reviewer?: (argv: string[]) => FakeReviewer;
 	messages?: string[];
 	loop?: unknown;
 	explicitFile?: string;
@@ -44,6 +53,8 @@ function fake(options: FakeOptions = {}) {
 	const notified: { message: string; level: string }[] = [];
 	const patches: string[] = [];
 	const removed: string[] = [];
+	const statuses: (string | undefined)[] = [];
+	const usage: string[] = [];
 
 	const host: ReviewHost = {
 		cwd: "/repo",
@@ -59,12 +70,34 @@ function fake(options: FakeOptions = {}) {
 				? [{ type: "custom", customType: "loop", data: { action: "set", loop: options.loop } }]
 				: []),
 		],
+		signal: undefined,
+		spawn: (command, args) => {
+			reviewerCalls.push(args);
+			sessions.unshift(`/state/review/${reviewerCalls.length}.jsonl`);
+			const result = options.reviewer?.(args) ?? { code: 0, stdout: "**Verdict:** one finding", stderr: "" };
+			const records = result.records ?? [
+				{
+					type: "message_end",
+					message: {
+						role: "assistant",
+						content: [{ type: "text", text: result.stdout ?? "" }],
+						stopReason: result.stopReason ?? "stop",
+					},
+				},
+			];
+			return {
+				records: (async function* () {
+					yield* records;
+				})(),
+				done: Promise.resolve({ code: result.code, signal: null, stderr: result.stderr }),
+				kill: () => undefined,
+			};
+		},
+		status: (text) => statuses.push(text),
+		appendUsage: async (_directory, line) => {
+			usage.push(line);
+		},
 		run: async (command, args) => {
-			if (command === "pi") {
-				reviewerCalls.push(args);
-				sessions.unshift(`/state/review/${reviewerCalls.length}.jsonl`);
-				return options.reviewer?.(args) ?? { code: 0, stdout: "**Verdict:** one finding", stderr: "" };
-			}
 			const key = `${command} ${args.join(" ")}`;
 			const hit = (options.vcs ?? jjTable())[key];
 			if (!hit) throw new Error(`unstubbed: ${key}`);
@@ -87,7 +120,7 @@ function fake(options: FakeOptions = {}) {
 		readTextFile: async () => options.explicitFile ?? null,
 	};
 
-	return { host, reviewerCalls, injected, injectedOpts, notified, patches, removed, sessions };
+	return { host, reviewerCalls, injected, injectedOpts, notified, patches, removed, sessions, statuses, usage };
 }
 
 test("a review spawns the read-only reviewer and injects its findings", async () => {
@@ -96,26 +129,26 @@ test("a review spawns the read-only reviewer and injects its findings", async ()
 
 	assert.equal(reviewerCalls.length, 1);
 	const argv = reviewerCalls[0] ?? [];
-	assert.deepEqual(argv.slice(0, 2), ["-p", "--session-dir"]);
-	assert.equal(argv[2], "/state/review");
+	assert.deepEqual(argv.slice(0, 2), ["--mode", "json"]);
+	assert.deepEqual(argv.slice(2, 4), ["--session-dir", "/state/review"]);
 	assert.ok(!argv.includes("--no-session"));
-	assert.deepEqual(argv.slice(3, 6), ["--no-extensions", "--no-mcp", "--tools"]);
-	assert.deepEqual(argv.slice(7, 9), ["--model", "opencode-go/deepseek-v4.1-flash"]);
-	assert.deepEqual(argv.slice(9, 11), ["--thinking", "medium"]);
+	assert.deepEqual(argv.slice(4, 7), ["--no-extensions", "--no-mcp", "--tools"]);
+	assert.deepEqual(argv.slice(8, 10), ["--model", "opencode-go/deepseek-v4.1-flash"]);
+	assert.deepEqual(argv.slice(10, 12), ["--thinking", "medium"]);
 	assert.match(argv[argv.length - 1] ?? "", /## What was asked/);
 	assert.match(injected[0] ?? "", /^\*\*Review\*\* — Spec: none — no request was captured/);
 	assert.match(injected[0] ?? "", /\*\*Verdict:\*\* one finding/);
 	assert.ok(notified.some((entry) => entry.level === "info" && entry.message.startsWith("review: reading")));
 });
 
-test("findings survive a non-zero exit, because print mode writes before failing", async () => {
+test("findings survive a non-zero exit and are marked partial", async () => {
 	const { host, injected } = fake({
 		reviewer: () => ({ code: 1, stdout: "### P1 — `x.ts:1` — real\n\n**Verdict:** blocking", stderr: "Response was truncated: the model reached its output token limit." }),
 	});
 	await runReview(host, "");
 	assert.match(injected[0] ?? "", /### P1 — `x\.ts:1` — real/);
 	assert.doesNotMatch(injected[0] ?? "", /did not complete/);
-	assert.match(injected[0] ?? "", /The reviewer exited 1; the findings above may be incomplete\./);
+	assert.match(injected[0] ?? "", /The review ended early — the reviewer exited 1\./);
 	assert.match(injected[0] ?? "", /Response was truncated/);
 });
 
@@ -218,7 +251,8 @@ test("--model overrides the session model", () => {
 test("reviewerArgv omits --model when the session has none", () => {
 	const argv = reviewerArgv({ showSpec: false, quiet: false }, { cwd: "/repo", thinking: "low" } as ReviewHost, "/state/review", "prompt");
 	assert.deepEqual(argv, [
-		"-p",
+		"--mode",
+		"json",
 		"--session-dir",
 		"/state/review",
 		"--no-extensions",
@@ -252,4 +286,92 @@ test("the assembled prompt stays inside the argv budget for a maximal change set
 test("a Changeset with a huge diff is only ever rendered truncated", () => {
 	const changeset: Pick<Changeset, "truncated" | "diffBytes"> = { truncated: true, diffBytes: MAX_INLINE_DIFF_BYTES + 1 };
 	assert.ok(changeset.diffBytes > MAX_INLINE_DIFF_BYTES);
+});
+
+test("findings come from the event stream, not stdout", async () => {
+	const { host, injected } = fake({
+		reviewer: () => ({
+			code: 0,
+			stdout: "this text is not the findings",
+			stderr: "",
+			records: [
+				{ type: "tool_execution_end", toolName: "grep", args: { pattern: "auth" } },
+				{ type: "message_update", usage: { totalTokens: 2_400 } },
+				{
+					type: "message_end",
+					message: {
+						role: "assistant",
+						content: [{ type: "text", text: "### P1 — `x.ts:1` — real" }],
+						stopReason: "stop",
+					},
+				},
+			],
+		}),
+	});
+	await runReview(host, "");
+	assert.match(injected[0] ?? "", /### P1 — `x\.ts:1` — real/);
+	assert.doesNotMatch(injected[0] ?? "", /not the findings/);
+});
+
+test("a truncated response is marked partial even when the exit code is zero", async () => {
+	const { host, injected } = fake({
+		reviewer: () => ({
+			code: 0,
+			stdout: "### P1 — `x.ts:1`",
+			stderr: "",
+			stopReason: "length",
+		}),
+	});
+	await runReview(host, "");
+	assert.match(injected[0] ?? "", /the reviewer hit its output limit/);
+	assert.doesNotMatch(injected[0] ?? "", /exited/);
+});
+
+test("cancelling the review reports it and injects no partial findings", async () => {
+	const controller = new AbortController();
+	const { host, injected, usage } = fake({
+		reviewer: () => ({
+			code: null,
+			stderr: "",
+			records: [
+				{
+					type: "message_end",
+					message: { role: "assistant", content: [{ type: "text", text: "half a review" }], stopReason: "stop" },
+				},
+			],
+		}),
+	});
+	host.signal = controller.signal;
+	controller.abort();
+	await runReview(host, "");
+
+	assert.match(injected[0] ?? "", /\*\*The review was cancelled\*\* — no findings were recorded\./);
+	assert.doesNotMatch(injected[0] ?? "", /half a review/);
+	assert.equal(JSON.parse(usage[0] ?? "{}").outcome, "aborted");
+});
+
+test("the footer is cleared and one usage line is written", async () => {
+	const { host, statuses, usage } = fake({
+		reviewer: () => ({
+			code: 0,
+			stderr: "",
+			records: [
+				{ type: "tool_execution_end", toolName: "read", args: { path: "run.ts" } },
+				{ type: "turn_end" },
+				{ type: "message_update", usage: { totalTokens: 3_200 } },
+				{ type: "message_end", message: { role: "assistant", content: [{ type: "text", text: "ok" }], stopReason: "stop" } },
+			],
+		}),
+	});
+	await runReview(host, "");
+
+	assert.equal(statuses[0], "review: starting");
+	assert.equal(statuses.at(-1), undefined, "the footer must not outlive the review");
+	const entry = JSON.parse(usage[0] ?? "{}");
+	assert.equal(entry.outcome, "ok");
+	assert.equal(entry.toolCalls, 1);
+	assert.equal(entry.turns, 1);
+	assert.equal(entry.tokens, 3_200);
+	assert.equal(entry.findingsChars, 2);
+	assert.ok(entry.durationMs >= 0);
 });

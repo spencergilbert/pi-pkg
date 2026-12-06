@@ -14,10 +14,11 @@
  *   `MAX_PROMPT_BYTES`; if the assembled prompt still exceeds it, the diff is
  *   moved to a patch file and the prompt rebuilt, so the failure is impossible
  *   rather than unlikely.
- * - **Stdout wins over the exit code.** Print mode writes the assistant text
- *   before setting exit 1 when the model hits its output limit, so findings can
- *   arrive with a non-zero exit. Discarding them would mislabel a complete
- *   review as a failed one.
+ * - **The event stream is the record.** The reviewer runs in `--mode json`, so
+ *   the findings are the last assistant `message_end`, not stdout, and
+ *   `stopReason` — not only the exit code — decides whether they are partial.
+ *   The stream also carries progress, so a long review is visibly alive and
+ *   Esc can cancel it; the timeout stays as the backstop for nobody watching.
  * - **No review state.** Nothing is written except the findings message and,
  *   for a large change set, a patch file in the temp directory.
  */
@@ -35,17 +36,43 @@ import {
 import { parseReviewArgs, resolveForSpec, specSources, type EntryLike, type ReviewArgs } from "./inputs.ts";
 import { buildReviewPrompt, MAX_PROMPT_BYTES, provenanceLine } from "./prompt.ts";
 import { assembleSpec, renderSpec, type Spec } from "./spec.ts";
+import {
+	initialProgress,
+	progressFrom,
+	statusLine,
+	usageLine,
+	type ReviewProgress,
+	type ReviewRecord,
+	type ReviewUsageEntry,
+} from "./stream.ts";
 
 const REVIEWER_TOOLS = "read,grep,find,ls";
 const VCS_TIMEOUT_MS = 30_000;
 const REVIEW_TIMEOUT_MS = 20 * 60_000;
 const MAX_STDERR_LINES = 20;
+/** Redrawing for every token would be churn; the footer only needs to move. */
+const STATUS_INTERVAL_MS = 1_000;
 
 export interface ExecLike {
 	code: number;
 	stdout: string;
 	stderr: string;
 	killed?: boolean;
+}
+
+/** What a finished reviewer left behind; `null` means "no exit code". */
+export interface ExitStatus {
+	code: number | null;
+	signal: string | null;
+	/** The tail of stderr, for a failure message. */
+	stderr: string;
+}
+
+export interface SpawnedReviewer {
+	/** Parsed records, in order, as they arrive. */
+	records: AsyncIterable<ReviewRecord>;
+	done: Promise<ExitStatus>;
+	kill(): void;
 }
 
 export interface ReviewHost {
@@ -57,6 +84,14 @@ export interface ReviewHost {
 	branch(): readonly EntryLike[];
 	/** Resolves with the exit code; may reject when the process cannot start. */
 	run(command: string, args: string[], options: { cwd: string; timeout: number }): Promise<ExecLike>;
+	/** The requester's Esc signal, forwarded to the reviewer. */
+	signal?: AbortSignal;
+	/** Spawn the reviewer; the records arrive while it runs. */
+	spawn(command: string, args: string[], options: { cwd: string; signal: AbortSignal }): SpawnedReviewer;
+	/** The footer line; `undefined` clears it. */
+	status(text: string | undefined): void;
+	/** Append one JSONL record to `<directory>/usage.jsonl`. */
+	appendUsage(directory: string, line: string): Promise<void>;
 	notify(message: string, level: "info" | "warning" | "error"): void;
 	/** One `review` message in the transcript. */
 	inject(content: string, options?: { triggerTurn?: boolean }): void;
@@ -99,7 +134,7 @@ function vcsRun(host: ReviewHost): Run {
 export function reviewerArgv(args: ReviewArgs, host: ReviewHost, sessionDir: string, prompt: string): string[] {
 	// The reviewer's session is kept, so a review can be re-read afterwards and
 	// resumed for a follow-up; `--session-dir` keeps it out of the human's list.
-	const argv = ["-p", "--session-dir", sessionDir, "--no-extensions", "--no-mcp", "--tools", REVIEWER_TOOLS];
+	const argv = ["--mode", "json", "--session-dir", sessionDir, "--no-extensions", "--no-mcp", "--tools", REVIEWER_TOOLS];
 	const model = args.model ?? host.model;
 	if (model) argv.push("--model", model);
 	argv.push("--thinking", args.thinking ?? host.thinking);
@@ -115,11 +150,23 @@ function findingsMessage(spec: Spec, changeset: Changeset, body: string): string
 	return `**Review** — ${provenanceLine({ spec, changeset })}\n\n${body}`;
 }
 
-function stoppedNote(result: ExecLike): string {
-	const detail = tail(result.stderr);
-	const reason = result.killed ? "was killed" : `exited ${result.code}`;
+/**
+ * Second opinion on a run that produced findings anyway: a truncated response
+ * sets `stopReason` to `length`, and a crash after the last message can still
+ * leave a non-zero exit. Both mean the list may be short, not that it is wrong.
+ */
+function earlyNote(exit: ExitStatus, progress: ReviewProgress): string {
+	const reasons: string[] = [];
+	if (progress.stopReason === "length") reasons.push("the reviewer hit its output limit");
+	if (exit.code !== null && exit.code !== 0) reasons.push(`the reviewer exited ${exit.code}`);
+	if (reasons.length === 0) return "";
+	const detail = tail(exit.stderr);
 	const caveat = detail ? `\n\n\`\`\`text\n${detail}\n\`\`\`` : "";
-	return `\n\n---\nThe reviewer ${reason}; the findings above may be incomplete.${caveat}`;
+	return `\n\n---\nThe review ended early — ${reasons.join("; ")}. The findings above may be incomplete.${caveat}`;
+}
+
+function minutes(ms: number): number {
+	return Math.round(ms / 60_000);
 }
 
 /**
@@ -196,44 +243,119 @@ export async function runReview(host: ReviewHost, argsText: string): Promise<voi
 	const before = await host.listSessions(sessions);
 
 	host.notify(`review: reading ${baselineLabel(resolved.baseline)}`, "info");
-	let result: ExecLike;
+	const started = Date.now();
+	const controller = new AbortController();
+	let timedOut = false;
+	const timer = setTimeout(() => {
+		timedOut = true;
+		controller.abort();
+	}, REVIEW_TIMEOUT_MS);
+	const forwardAbort = () => controller.abort();
+	host.signal?.addEventListener("abort", forwardAbort, { once: true });
+
+	let progress = initialProgress();
+	let exit: ExitStatus = { code: null, signal: null, stderr: "" };
+	let session: string | undefined;
+	let outcome: ReviewUsageEntry["outcome"] = "failed";
+
+	host.status("review: starting");
 	try {
+		let spawned: SpawnedReviewer;
 		try {
-			result = await host.run("pi", reviewerArgv(args, host, sessions, prompt), {
+			spawned = host.spawn("pi", reviewerArgv(args, host, sessions, prompt), {
 				cwd: root,
-				timeout: REVIEW_TIMEOUT_MS,
+				signal: controller.signal,
 			});
+		} catch (error) {
+			const detail = message(error);
+			host.notify(`review: could not start the reviewer: ${detail}`, "error");
+			host.inject(findingsMessage(spec, changeset, `**The review did not run** — ${detail}`));
+			return;
+		}
+
+		try {
+			let painted = 0;
+			for await (const record of spawned.records) {
+				progress = progressFrom(progress, record);
+				const now = Date.now();
+				if (now - painted >= STATUS_INTERVAL_MS) {
+					painted = now;
+					host.status(statusLine(progress, now - started));
+				}
+			}
+			exit = await spawned.done;
 		} finally {
 			if (patchPath) await host.removePatch(patchPath);
 		}
-	} catch (error) {
-		const detail = message(error);
-		host.notify(`review: could not start the reviewer: ${detail}`, "error");
-		host.inject(findingsMessage(spec, changeset, `**The review did not run** — ${detail}`));
-		return;
-	}
 
-	const session = (await host.listSessions(sessions)).find((file) => !before.includes(file));
-	const where = session ? `\n\nReviewer session: \`${session}\`` : "";
-	const findings = result.stdout.trim();
-	if (findings) {
-		const note = result.code === 0 && !result.killed ? "" : stoppedNote(result);
-		const trigger = !args.quiet;
-		host.inject(findingsMessage(spec, changeset, `${findings}${note}${where}${trigger ? TRIAGE : ""}`), {
-			triggerTurn: trigger,
-		});
-		return;
-	}
+		session = (await host.listSessions(sessions)).find((file) => !before.includes(file));
+		const where = session ? `\n\nReviewer session: \`${session}\`` : "";
+		const findings = progress.findings?.trim();
 
-	const reason = result.killed
-		? `timed out after ${Math.round(REVIEW_TIMEOUT_MS / 60_000)} minutes`
-		: `exited ${result.code} without writing findings`;
-	const detail = tail(result.stderr);
-	host.inject(
-		findingsMessage(
-			spec,
-			changeset,
-			`**The review did not complete** — the reviewer ${reason}.${detail ? `\n\n\`\`\`text\n${detail}\n\`\`\`` : ""}`,
-		),
-	);
+		if (host.signal?.aborted) {
+			// Cancelled by the requester: a partial list with a caveat is exactly
+			// the "looks finished" failure this extension exists to prevent.
+			outcome = "aborted";
+			host.inject(
+				findingsMessage(spec, changeset, `**The review was cancelled** — no findings were recorded.${where}`),
+			);
+			return;
+		}
+		if (timedOut) {
+			outcome = "timeout";
+			host.inject(
+				findingsMessage(
+					spec,
+					changeset,
+					`**The review did not complete** — the reviewer was stopped after ${minutes(REVIEW_TIMEOUT_MS)} minutes.${where}`,
+				),
+			);
+			return;
+		}
+		if (findings) {
+			const trigger = !args.quiet;
+			outcome = "ok";
+			host.inject(findingsMessage(spec, changeset, `${findings}${earlyNote(exit, progress)}${where}${trigger ? TRIAGE : ""}`), {
+				triggerTurn: trigger,
+			});
+			return;
+		}
+
+		outcome = "failed";
+		const reason = exit.signal ? `was killed by ${exit.signal}` : `exited ${exit.code ?? "?"}`;
+		const detail = tail(exit.stderr);
+		host.inject(
+			findingsMessage(
+				spec,
+				changeset,
+				`**The review did not complete** — the reviewer ${reason} without writing findings.${detail ? `\n\n\`\`\`text\n${detail}\n\`\`\`` : ""}${where}`,
+			),
+		);
+	} finally {
+		clearTimeout(timer);
+		host.signal?.removeEventListener("abort", forwardAbort);
+		host.status(undefined);
+		// One line per review, cancels included: this is the thinking-level ledger.
+		try {
+			await host.appendUsage(
+				sessions,
+				usageLine({
+					at: started,
+					baseline: baselineLabel(resolved.baseline),
+					model: args.model ?? host.model,
+					thinking: args.thinking ?? host.thinking,
+					durationMs: Date.now() - started,
+					toolCalls: progress.toolCalls,
+					turns: progress.turns,
+					tokens: progress.tokens,
+					outcome,
+					exitCode: exit.code ?? undefined,
+					findingsChars: progress.findings?.length ?? 0,
+					session,
+				}),
+			);
+		} catch (error) {
+			host.notify(`review: could not write the usage log: ${message(error)}`, "warning");
+		}
+	}
 }

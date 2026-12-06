@@ -21,6 +21,12 @@
  *   /review --show-spec         print the spec and provenance, spawn nothing
  *   /review --quiet             report the findings without starting a turn
  *
+ * While it runs, the footer shows the last tool, the tool count, tokens, and
+ * elapsed time; Esc cancels the review and injects nothing, since a partial
+ * list with a caveat is the "looks finished" failure this exists to avoid, and
+ * a 20-minute timeout stands in for nobody watching. Each review appends one
+ * JSONL usage record to `<session dir>/review/usage.jsonl`.
+ *
  * Findings start a turn that triages them — accept, dispute, or escalate — and
  * is told not to change code until asked. Each review keeps its own session
  * under `<session dir>/review/`, so the transcript can be re-read afterwards or
@@ -41,16 +47,101 @@
  * dependency on the loop's entry format.
  */
 
-import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
+import { appendFile, mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
+import { spawn } from "node:child_process";
+import { StringDecoder } from "node:string_decoder";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 
 import type { ExtensionAPI, ExtensionContext } from "@earendil-works/pi-coding-agent";
 
-import { runReview, type ReviewHost } from "./run.ts";
+import { runReview, type ReviewHost, type SpawnedReviewer } from "./run.ts";
+import { parseRecord, splitRecords, type ReviewRecord } from "./stream.ts";
 import { ensureSessionDir, listSessions } from "./sessions.ts";
 
 const MESSAGE_TYPE = "review";
+const KILL_GRACE_MS = 5_000;
+const MAX_STDERR_BYTES = 8_192;
+
+/**
+ * Spawn the reviewer and turn its JSONL stdout into records as they arrive.
+ *
+ * The stream must be drained continuously — a reader that stops consuming
+ * stalls the child once the pipe buffer fills — so records queue up here and
+ * the consumer takes them at its own pace; a review's stream is small.
+ */
+export function spawnReviewer(
+	command: string,
+	args: string[],
+	options: { cwd: string; signal: AbortSignal },
+): SpawnedReviewer {
+	const child = spawn(command, args, { cwd: options.cwd, stdio: ["ignore", "pipe", "pipe"] });
+	const decoder = new StringDecoder("utf8");
+	const queue: ReviewRecord[] = [];
+	let buffer = "";
+	let closed = false;
+	let wake: (() => void) | undefined;
+	let stderr = "";
+
+	const push = (line: string): void => {
+		const record = parseRecord(line);
+		if (!record) return;
+		queue.push(record);
+		wake?.();
+	};
+	const drain = (final: boolean): void => {
+		const { records, rest } = splitRecords(buffer);
+		buffer = rest;
+		for (const line of records) push(line);
+		if (final && buffer.trim()) push(buffer);
+	};
+
+	child.stdout.on("data", (chunk: Buffer) => {
+		buffer += decoder.write(chunk);
+		drain(false);
+	});
+	child.stderr.on("data", (chunk: Buffer) => {
+		stderr += chunk.toString("utf8");
+		if (stderr.length > MAX_STDERR_BYTES) stderr = stderr.slice(-MAX_STDERR_BYTES);
+	});
+
+	const kill = (): void => {
+		if (closed || child.killed) return;
+		child.kill("SIGTERM");
+		// A child that ignores SIGTERM must not outlive the run.
+		setTimeout(() => child.kill("SIGKILL"), KILL_GRACE_MS).unref();
+	};
+	options.signal.addEventListener("abort", kill, { once: true });
+
+	const done = new Promise<{ code: number | null; signal: string | null; stderr: string }>((resolve) => {
+		child.on("close", (code, signal) => {
+			buffer += decoder.end();
+			drain(true);
+			closed = true;
+			wake?.();
+			resolve({ code, signal, stderr });
+		});
+	});
+
+	const records: AsyncIterable<ReviewRecord> = {
+		async *[Symbol.asyncIterator]() {
+			for (;;) {
+				const next = queue.shift();
+				if (next !== undefined) {
+					yield next;
+					continue;
+				}
+				if (closed) return;
+				await new Promise<void>((resolve) => {
+					wake = resolve;
+				});
+				wake = undefined;
+			}
+		},
+	};
+
+	return { records, done, kill };
+}
 
 let running = false;
 
@@ -70,6 +161,13 @@ function host(pi: ExtensionAPI, ctx: ExtensionContext): ReviewHost {
 			return leaf ? ctx.sessionManager.getBranch(leaf) : [];
 		},
 		run: (command, args, options) => pi.exec(command, args, options),
+		signal: ctx.signal,
+		spawn: (command, args, options) => spawnReviewer(command, args, options),
+		status: (text) => ctx.ui.setStatus(MESSAGE_TYPE, text),
+		appendUsage: async (directory, line) => {
+			await mkdir(directory, { recursive: true });
+			await appendFile(join(directory, "usage.jsonl"), line, "utf8");
+		},
 		notify: (message, level) => ctx.ui.notify(message, level),
 		inject: (content, options) =>
 			pi.sendMessage(
