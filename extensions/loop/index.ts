@@ -24,6 +24,12 @@
  * which the model proposes criteria through loop_propose_criteria. Criteria
  * are frozen once the user approves them; only /loop edit changes them later.
  *
+ * Loop tools are registered inactive and only appear to the model while the
+ * loop can use them: loop_propose_criteria during the draft, and get_loop and
+ * report_loop while the loop is active. Clearing, approving, pausing, or
+ * stopping a loop removes them again, so an idle session carries no loop tools
+ * for the model to reach for.
+ *
  * Storage (under the resolved config dir, e.g. `.pi/loop/`):
  *   index.json                  [{ id, shortId, name, status, createdAt, updatedAt }]
  *   <shortId>/loop.json         mirror of the canonical state
@@ -59,6 +65,7 @@ import {
 } from "./controller.ts";
 import {
 	applyDelta,
+	applyReport,
 	buildCriteriaFromEdits,
 	commandsFor,
 	createLoop,
@@ -69,6 +76,7 @@ import {
 	LOOP_STATE_VERSION,
 	LOOP_UI_MESSAGE_TYPE,
 	MAX_CRITERIA,
+	MAX_REPORT_FILES,
 	reduceLoopEntries,
 	statusHint,
 	statusLabel,
@@ -86,6 +94,9 @@ import {
 import { deleteLoopMirror, ensureLoopExcludes, recentLoops, writeLoopMirror } from "./storage.ts";
 
 const RECENT_LOOP_LIMIT = 5;
+
+/** Registered inactive; `syncTools` activates only what the current loop can use. */
+const LOOP_TOOL_NAMES = ["get_loop", "report_loop", "loop_propose_criteria"] as const;
 
 const LOOP_USAGE = [
 	"Usage:",
@@ -126,6 +137,53 @@ function formatTimestamp(ms: number): string {
 function criterionLabel(criterion: LoopCriterion): string {
 	if (criterion.kind === "check") return `check: ${criterion.check ?? criterion.text}`;
 	return `judged: ${criterion.text}`;
+}
+
+/** Tools a loop status can actually use; everything else stays inactive. */
+function requiredLoopTools(state: LoopState | null): string[] {
+	if (state?.status === "draft") return ["loop_propose_criteria"];
+	if (state?.status === "active") return ["get_loop", "report_loop"];
+	return [];
+}
+
+/** Model-facing projection; compact enough to read every turn. */
+function loopSnapshot(state: LoopState): Record<string, unknown> {
+	return {
+		id: state.id,
+		shortId: state.shortId,
+		name: state.name,
+		status: state.status,
+		request: state.request,
+		turn: state.turn,
+		maxTurns: state.brakes.maxTurns,
+		tokensUsed: state.tokensUsed,
+		stopReason: state.stopReason ?? null,
+		stopDetail: state.stopDetail ?? null,
+		criteria: state.criteria.map((criterion) => ({
+			id: criterion.id,
+			text: criterion.text,
+			kind: criterion.kind,
+			check: criterion.check ?? null,
+			met: criterion.met,
+			approved: criterion.approved === true,
+			evidence: criterion.evidence ?? null,
+			lastCheck: criterion.lastCheck
+				? {
+						exitCode: criterion.lastCheck.exitCode,
+						timedOut: criterion.lastCheck.timedOut === true,
+						tail: criterion.lastCheck.tail ?? "",
+						at: criterion.lastCheck.at,
+					}
+				: null,
+		})),
+		progress: {
+			summary: state.progress.summary,
+			files: [...state.progress.files],
+			doneClaim: state.progress.doneClaim,
+			needsInput: state.progress.needsInput,
+			idleTurns: state.progress.idleTurns,
+		},
+	};
 }
 
 /** Goal state still lives in its own entries; a live goal owns the session. */
@@ -236,6 +294,25 @@ const CriteriaProposalParams = Type.Object({
 	),
 });
 
+const ReportLoopParams = Type.Object({
+	summary: Type.Optional(Type.String({ description: "One or two sentences on what changed this turn." })),
+	files: Type.Optional(
+		Type.Array(Type.String(), {
+			description: "Files changed this turn; they accumulate in the progress record.",
+			maxItems: MAX_REPORT_FILES,
+		}),
+	),
+	done: Type.Optional(
+		Type.Boolean({
+			description:
+				"Claim the request is implemented. Checks still have to pass, and judged criteria still need user approval.",
+		}),
+	),
+	needs_input: Type.Optional(
+		Type.Boolean({ description: "Stop at the next settle so the user can answer a question." }),
+	),
+});
+
 export default function loopExtension(pi: ExtensionAPI) {
 	let loop: LoopState | null = null;
 	/** Loop snapshot when the current low-level run started. */
@@ -265,6 +342,20 @@ export default function loopExtension(pi: ExtensionAPI) {
 		}
 	}
 
+	/**
+	 * Keep the model's tool set in step with the loop. Only the loop tools are
+	 * touched: other extensions' tools keep their order and state, and an
+	 * unchanged set is left alone so the prompt cache stays warm.
+	 */
+	function syncTools(): void {
+		const required = requiredLoopTools(loop);
+		const active = pi.getActiveTools();
+		const current = LOOP_TOOL_NAMES.filter((name) => active.includes(name));
+		if (current.length === required.length && current.every((name, index) => name === required[index])) return;
+		const kept = active.filter((name) => !(LOOP_TOOL_NAMES as readonly string[]).includes(name));
+		pi.setActiveTools([...kept, ...required]);
+	}
+
 	function appendEntry(action: LoopEntryAction, data: Omit<LoopEntryData, "version" | "action"> = {}): void {
 		pi.appendEntry(LOOP_ENTRY_TYPE, {
 			version: LOOP_STATE_VERSION,
@@ -286,6 +377,7 @@ export default function loopExtension(pi: ExtensionAPI) {
 		loop = reduceLoopEntries(ctx.sessionManager.getBranch());
 		ensureExcludes(ctx);
 		mirrorCurrent(ctx);
+		syncTools();
 	}
 
 	function showMessage(content: string): void {
@@ -340,15 +432,20 @@ export default function loopExtension(pi: ExtensionAPI) {
 
 	function setStatus(ctx: ExtensionContext, status: LoopState["status"]): void {
 		if (!loop) return;
+		const resuming = status === "active";
+		const now = Date.now();
 		loop = {
 			...loop,
 			status,
-			stopReason: status === "active" ? undefined : loop.stopReason,
-			stopDetail: status === "active" ? undefined : loop.stopDetail,
-			updatedAt: Date.now(),
+			stopReason: resuming ? undefined : loop.stopReason,
+			stopDetail: resuming ? undefined : loop.stopDetail,
+			// A new run makes its own claims and asks its own questions.
+			progress: resuming ? { ...loop.progress, doneClaim: false, needsInput: false, updatedAt: now } : loop.progress,
+			updatedAt: now,
 		};
 		appendEntry("set", { loopId: loop.id, loop });
 		mirrorCurrent(ctx);
+		syncTools();
 		showMessage(summary(ctx, loop));
 	}
 
@@ -409,6 +506,7 @@ export default function loopExtension(pi: ExtensionAPI) {
 		loop = next;
 		appendEntry("set", { loopId: next.id, loop: next });
 		mirrorCurrent(ctx);
+		syncTools();
 		if (previous && isUnfinishedLoop(previous)) {
 			try {
 				deleteLoopMirror(ctx.cwd, previous);
@@ -460,6 +558,7 @@ export default function loopExtension(pi: ExtensionAPI) {
 		};
 		appendEntry("set", { loopId: loop.id, loop });
 		mirrorCurrent(ctx);
+		syncTools();
 		showMessage(summary(ctx, loop));
 	}
 
@@ -486,6 +585,7 @@ export default function loopExtension(pi: ExtensionAPI) {
 		};
 		appendEntry("set", { loopId: loop.id, loop });
 		mirrorCurrent(ctx);
+		syncTools();
 		const lines = [
 			`Loop ${displayName(ctx, loop)} approved.`,
 			"",
@@ -526,6 +626,7 @@ export default function loopExtension(pi: ExtensionAPI) {
 	// Contract-only section: stable across turns, replaced when the contract
 	// changes and removed once the loop is approved.
 	pi.on("before_agent_start", async (event) => {
+		syncTools();
 		const section = loop ? loopPromptSection(loop) : null;
 		if (section === null) delete event.systemPromptOptions.sections.loop;
 		else event.systemPromptOptions.sections.loop = section;
@@ -580,6 +681,7 @@ export default function loopExtension(pi: ExtensionAPI) {
 		});
 		loop = plan.state;
 		mirrorCurrent(ctx);
+		syncTools();
 		const entries = [...event.entries];
 		entries.push({
 			type: "custom",
@@ -619,6 +721,7 @@ export default function loopExtension(pi: ExtensionAPI) {
 			loop = applyDelta(current, delta);
 			appendEntry("delta", { loopId: loop.id, delta });
 			mirrorCurrent(ctx);
+			syncTools();
 			ctx.ui.notify(`Loop ${loop.name} paused: run aborted. /loop resume to continue.`, "info");
 		}
 		runLoop = null;
@@ -703,6 +806,7 @@ export default function loopExtension(pi: ExtensionAPI) {
 					const cleared = loop;
 					loop = null;
 					appendEntry("clear", { loopId: cleared.id, loop: null });
+					syncTools();
 					try {
 						deleteLoopMirror(ctx.cwd, cleared);
 					} catch (error) {
@@ -719,6 +823,68 @@ export default function loopExtension(pi: ExtensionAPI) {
 	});
 
 	pi.registerTool({
+		name: "get_loop",
+		label: "Get Loop",
+		description:
+			"Read the current loop: request, criteria with their states and evidence, progress, turn counter, and brakes. Read-only; only checks and the user can change criterion state.",
+		promptSnippet: "Read the current loop contract, criteria, progress, and brakes",
+		promptGuidelines: [
+			"Call get_loop when you need the exact criteria, latest check output, or remaining turns before continuing.",
+			"Use report_loop to record what changed; get_loop never changes state.",
+		],
+		defaultActive: false,
+		parameters: Type.Object({}),
+		async execute(_toolCallId, _params, _signal, _onUpdate, _ctx) {
+			const payload = loop
+				? { loop: loopSnapshot(loop) }
+				: { loop: null, hint: "no loop is active; the user can start one with /loop <request>" };
+			return {
+				content: [{ type: "text", text: JSON.stringify(payload, null, 2) }],
+				details: payload,
+			};
+		},
+	});
+
+	pi.registerTool({
+		name: "report_loop",
+		label: "Report Loop Progress",
+		description:
+			"Record a working turn: a short summary, changed files, a done claim, or that you need input. Reports drive progress and the review gate; they never mark criteria met or approved, which only checks and the user can do.",
+		promptSnippet: "Report loop progress, a done claim, or a request for input",
+		promptGuidelines: [
+			"Call report_loop near the end of a working turn with a one-sentence summary and the files you changed.",
+			"Set done only when you believe the request is implemented; checks must still pass and judged criteria still need user approval.",
+			"Set needs_input when you cannot continue without an answer; the loop pauses at the next settle.",
+		],
+		defaultActive: false,
+		parameters: ReportLoopParams,
+		async execute(_toolCallId, params, _signal, _onUpdate, ctx) {
+			if (!loop) {
+				throw new Error("no loop exists in this session; ask the user to start one with /loop <request>");
+			}
+			if (loop.status !== "active") {
+				throw new Error(`report_loop needs an active loop; this loop is ${statusLabel(loop.status)}`);
+			}
+			const progress = applyReport(loop, {
+				summary: params.summary,
+				files: params.files,
+				done: params.done,
+				needsInput: params.needs_input,
+			});
+			const delta: LoopDelta = { progress, updatedAt: progress.updatedAt };
+			loop = applyDelta(loop, delta);
+			appendEntry("delta", { loopId: loop.id, delta });
+			mirrorCurrent(ctx);
+			syncTools();
+			const payload = { loop: loopSnapshot(loop) };
+			return {
+				content: [{ type: "text", text: JSON.stringify(payload, null, 2) }],
+				details: payload,
+			};
+		},
+	});
+
+	pi.registerTool({
 		name: "loop_propose_criteria",
 		label: "Propose Loop Criteria",
 		description:
@@ -729,6 +895,7 @@ export default function loopExtension(pi: ExtensionAPI) {
 			'Use kind "check" with a shell command when a command can verify a criterion, and kind "judged" when only a human can.',
 			"Never use loop_propose_criteria to mark criteria met or approved; only checks and the user can.",
 		],
+		defaultActive: false,
 		parameters: CriteriaProposalParams,
 		async execute(_toolCallId, params, _signal, _onUpdate, ctx) {
 			if (!loop) {
@@ -771,6 +938,7 @@ export default function loopExtension(pi: ExtensionAPI) {
 			activatedLoopId = loop.id;
 			appendEntry("set", { loopId: loop.id, loop });
 			mirrorCurrent(ctx);
+			syncTools();
 			return {
 				content: [
 					{

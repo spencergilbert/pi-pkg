@@ -103,6 +103,17 @@ export function progressSignature(loop: LoopState): string {
 }
 
 /**
+ * Ready for review means every check criterion passes and, when the contract
+ * has judged criteria, the model has claimed the request is done. A claim
+ * never approves a judged criterion: the human does that at `/loop approve`.
+ */
+export function reviewReady(criteria: LoopCriterion[], doneClaim: boolean): boolean {
+	if (criteria.length === 0) return false;
+	if (!criteria.every((criterion) => criterion.kind !== "check" || criterionDone(criterion))) return false;
+	return !criteria.some((criterion) => criterion.kind === "judged") || doneClaim;
+}
+
+/**
  * A turn progressed when a criterion outcome or reported progress changed.
  * For judged-only loops, tool activity is the fallback signal; for check
  * loops, unchanged check output means no progress even if the model read
@@ -287,6 +298,7 @@ export function planSettle(loop: LoopState, input: SettleInput): SettlePlan {
 	if (input.outcome === "aborted") return pausePlan(loop, "aborted", "the run was aborted", now);
 	if (input.outcome === "error") return pausePlan(loop, "error", "the run ended with an error", now);
 	if (input.pendingMessages > 0) return pausePlan(loop, "follow_up", "a user follow-up is queued", now);
+	if (loop.progress.needsInput) return pausePlan(loop, "follow_up", "the model asked for input", now);
 
 	const criteria = input.criteria ?? loop.criteria;
 	const baseline = input.baseline ?? loop;
@@ -300,7 +312,7 @@ export function planSettle(loop: LoopState, input: SettleInput): SettlePlan {
 		updatedAt: now,
 	};
 
-	const allDone = criteria.length > 0 && criteria.every(criterionDone);
+	const allDone = reviewReady(criteria, loop.progress.doneClaim);
 	if (allDone) {
 		delta.status = "ready_for_review";
 		delta.stopReason = null;

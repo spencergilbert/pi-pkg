@@ -19,6 +19,8 @@ export const DEFAULT_IDENTICAL_FAILURES = 3;
 export const MAX_REQUEST_CHARS = 4_000;
 export const MAX_NAME_CHARS = 60;
 export const MAX_CRITERIA = 20;
+export const MAX_REPORT_SUMMARY_CHARS = 500;
+export const MAX_REPORT_FILES = 50;
 const SLUG_MAX_CHARS = 40;
 
 export type LoopStatus = "draft" | "active" | "paused" | "stopped" | "ready_for_review" | "approved";
@@ -275,6 +277,38 @@ export function normalizeProgress(value: unknown, fallbackNow = Date.now()): Loo
 		needsInput: raw.needsInput === true,
 		idleTurns: nonNegativeInt(raw.idleTurns, 0),
 		updatedAt: timestampOr(raw.updatedAt, fallbackNow),
+	};
+}
+
+/** What a working turn tells the harness through `report_loop`. */
+export interface LoopReport {
+	summary?: string;
+	files?: string[];
+	done?: boolean;
+	needsInput?: boolean;
+}
+
+/**
+ * Merge a report into progress. Files accumulate (newest last) and stay
+ * deduplicated; a report never touches criterion state, which only checks and
+ * the user may change.
+ */
+export function applyReport(loop: LoopState, report: LoopReport, now = Date.now()): LoopProgress {
+	const files = [...loop.progress.files];
+	for (const file of report.files ?? []) {
+		const trimmed = file.trim();
+		if (trimmed && !files.includes(trimmed)) files.push(trimmed);
+	}
+	return {
+		...loop.progress,
+		summary:
+			report.summary === undefined
+				? loop.progress.summary
+				: [...report.summary.trim()].slice(0, MAX_REPORT_SUMMARY_CHARS).join(""),
+		files: files.slice(0, MAX_REPORT_FILES),
+		doneClaim: report.done ?? loop.progress.doneClaim,
+		needsInput: report.needsInput ?? loop.progress.needsInput,
+		updatedAt: now,
 	};
 }
 
