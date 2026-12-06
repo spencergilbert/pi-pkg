@@ -24,11 +24,13 @@ extensions/checkpoint.ts
   (commit_id) and jj restore; checkpoints persisted as session entries
   instead of kept in memory; /tree navigation added.
 
-extensions/goal.ts
+extensions/loop/
   Derived from mitsuhiko/agent-stuff (Apache-2.0):
   https://github.com/mitsuhiko/agent-stuff/blob/main/extensions/goal.ts
-  Modified: session-log-backed state instead of an external database; optional
-  token budget; stricter completion and blocked audits.
+  Modified: rewritten as a directory extension around a durable request and
+  criteria contract; harness-run checks with logs and fingerprints; review,
+  approval, pause, and stop gates instead of token meters; session entries are
+  mirrored to a per-loop directory.
 
 skills/github/SKILL.md
   Derived from mitsuhiko/agent-stuff (Apache-2.0):

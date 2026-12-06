@@ -54,6 +54,16 @@
  * follow-up, the turn cap, or three idle turns pause or stop it instead. The
  * system prompt gets a `<loop>` section derived only from the contract, so it
  * stays cache-stable while the loop works.
+ *
+ * This replaces the `goal` extension. Old `goal` session entries are neither
+ * read nor migrated: they remain inert in the log, so sessions that used the
+ * old extension start with no loop and no continuation.
+ *
+ * Derived from [mitsuhiko/agent-stuff
+ * `extensions/goal.ts`](https://github.com/mitsuhiko/agent-stuff/blob/main/extensions/goal.ts)
+ * (Apache-2.0) — rewritten around a durable request/criteria contract,
+ * harness-run checks, review gates, and a paused/stopped lifecycle instead of
+ * token meters.
  */
 
 import { StringEnum } from "@earendil-works/pi-ai";
@@ -164,17 +174,6 @@ function loopSnapshot(state: LoopState): Record<string, unknown> {
 			idleTurns: state.progress.idleTurns,
 		},
 	};
-}
-
-/** Goal state still lives in its own entries; a live goal owns the session. */
-function hasUnfinishedGoal(ctx: ExtensionContext): boolean {
-	let status: string | undefined;
-	for (const entry of ctx.sessionManager.getBranch()) {
-		if (entry.type !== "custom" || entry.customType !== "goal") continue;
-		const data = entry.data as { goal?: { status?: string } | null } | undefined;
-		status = data?.goal?.status ?? undefined;
-	}
-	return status !== undefined && status !== "complete";
 }
 
 function planningPrompt(state: LoopState): string {
@@ -473,10 +472,6 @@ export default function loopExtension(pi: ExtensionAPI) {
 	}
 
 	async function startLoop(ctx: ExtensionContext, input: string): Promise<void> {
-		if (hasUnfinishedGoal(ctx)) {
-			showMessage("A goal is still unfinished in this session. Complete or clear /goal before starting a loop.");
-			return;
-		}
 		if (loop && isUnfinishedLoop(loop)) {
 			if (!ctx.hasUI) {
 				showMessage(

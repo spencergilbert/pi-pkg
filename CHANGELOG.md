@@ -4,6 +4,8 @@ All notable changes to pi-pkg are documented here. Versions match the Git tags.
 
 ## Unreleased
 
+* Replaced the `goal` extension with `loop`: a durable request/criteria contract whose checks run in the harness, that stops at `ready_for_review` for human approval, and that mirrors its state into `.pi/loop/` while keeping session entries canonical. Old `goal` session entries are never read or migrated and stay inert; there is no `/goal` alias or `get_goal`/`create_goal`/`update_goal` compatibility layer.
+
 * The `notify` extension now puts useful context in the notification: the title is the session name (or the working directory's basename), and the body is a one-line snippet of the final response with Markdown stripped (the prompt it answered when the run produced no text, the provider error when one survived Pi's retries). It stays quiet for aborted runs and turns under ten seconds, and it no longer writes its OSC sequence outside TUI mode, where it corrupted `--mode json`, `--mode rpc`, and redirected `-p` output.
 * Stopped publishing to npm: the tag-triggered staging workflow and the trusted-publisher release steps are gone, and `package.json` is `private`. Pi consumes the package from a local path or git source; `version` and `CHANGELOG.md` remain the update signal.
 * The `tangled` skill tracks `tg` 0.10.0: `tg pr mark-merged` records a merge performed outside `tg`, listings no longer default to open tickets, `pipeline status` (not `pipeline logs`) is the pass/fail signal, and expired sessions are documented. It is rewritten from the CLI's own help and source instead of the upstream GPL-3.0 skill, so its credit sentence and `NOTICE` entry are gone.
