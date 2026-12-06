@@ -7,7 +7,7 @@
  *   ├── index.json                     # [{ id, shortId, name, status, timestamps }]
  *   └── <shortId>/
  *       ├── loop.json                  # full state snapshot
- *       └── checks/<criterionId>.log   # written by the check runner (later)
+ *       └── checks/<criterionId>.log   # full output of the latest check run
  *
  * The config directory name comes from Pi (`CONFIG_DIR_NAME`), so a rebranded
  * distribution writes `.my-agent/loop/` instead of `.pi/loop/`. Both `loop/`
@@ -16,7 +16,9 @@
  */
 
 import { execFileSync } from "node:child_process";
-import { appendFileSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";import { dirname, join, resolve } from "node:path";
+import { createHash } from "node:crypto";
+import { appendFileSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { dirname, join, resolve } from "node:path";
 
 import { CONFIG_DIR_NAME } from "@earendil-works/pi-coding-agent";
 
@@ -28,6 +30,7 @@ const INDEX_FILE = "index.json";
 const CHECKS_DIR = "checks";
 const EXCLUDED_DIRS = ["loop", "plans"];
 const SHORT_ID_PATTERN = /^[a-z0-9-]{1,64}$/;
+const SAFE_LOG_NAME = /^[A-Za-z0-9._-]{1,64}$/;
 
 export interface LoopIndexEntry {
 	id: string;
@@ -61,6 +64,27 @@ export function loopMirrorPath(cwd: string, shortId: string): string {
 
 export function loopChecksDir(cwd: string, shortId: string): string {
 	return join(loopMirrorDir(cwd, shortId), CHECKS_DIR);
+}
+
+/**
+ * Log path for one criterion. Criterion ids are usually UUIDs, but edits may
+ * carry anything, so an unsafe id is replaced with a sanitized stem plus a
+ * digest suffix that keeps two odd ids from colliding.
+ */
+export function loopCheckLogPath(cwd: string, shortId: string, criterionId: string): string {
+	const safe = SAFE_LOG_NAME.test(criterionId) && !criterionId.startsWith(".");
+	const name = safe
+		? criterionId
+		: `${criterionId.replace(/[^A-Za-z0-9._-]+/g, "-").replace(/^\.+|-+$/g, "").slice(0, 48) || "criterion"}-${createHash("sha256").update(criterionId).digest("hex").slice(0, 8)}`;
+	return join(loopChecksDir(cwd, shortId), `${name}.log`);
+}
+
+/** Overwrite a criterion's log; returns its path. */
+export function writeLoopCheckLog(cwd: string, shortId: string, criterionId: string, content: string): string {
+	const path = loopCheckLogPath(cwd, shortId, criterionId);
+	mkdirSync(dirname(path), { recursive: true });
+	writeFileSync(path, content, "utf8");
+	return path;
 }
 
 export function loopIndexPath(cwd: string): string {

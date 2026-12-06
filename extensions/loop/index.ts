@@ -27,13 +27,16 @@
  * Storage (under the resolved config dir, e.g. `.pi/loop/`):
  *   index.json                  [{ id, shortId, name, status, createdAt, updatedAt }]
  *   <shortId>/loop.json         mirror of the canonical state
- *   <shortId>/checks/           full output per check (written by later pieces)
+ *   <shortId>/checks/<id>.log   full output of the latest run per check
  *
  * Both `loop/` and `plans/` are added to `<git-common-dir>/info/exclude`, so
  * runtime state never appears in `git status`.
  *
- * Checks and automatic continuation land in later pieces; this layer owns the
- * contract, its approval, and the terminal sign-off.
+ * Checks run when a run settles: each `check` criterion is a `bash -lc`
+ * command, its pass flips `met`, and three identical failures stop the loop.
+ * Results are cached while the working tree fingerprint is unchanged. Owns the
+ * contract, its checks and approval; automatic continuation lands with the
+ * controller.
  */
 
 import { StringEnum } from "@earendil-works/pi-ai";
@@ -41,11 +44,13 @@ import type { ExtensionAPI, ExtensionContext } from "@earendil-works/pi-coding-a
 import { Type } from "typebox";
 
 import { parseStartArgs, type StartArgs } from "./args.ts";
+import { checkTransition, runLoopChecks, type LoopCheckReport } from "./checks.ts";
 import {
 	applyDelta,
 	buildCriteriaFromEdits,
 	commandsFor,
 	createLoop,
+	criterionDone,
 	doneCount,
 	isUnfinishedLoop,
 	LOOP_ENTRY_TYPE,
@@ -61,6 +66,7 @@ import {
 	type CriterionEdit,
 	type CriterionKind,
 	type LoopCriterion,
+	type LoopDelta,
 	type LoopEntryAction,
 	type LoopEntryData,
 	type LoopState,
@@ -113,10 +119,6 @@ function escapeXmlText(input: string): string {
 function criterionLabel(criterion: LoopCriterion): string {
 	if (criterion.kind === "check") return `check: ${criterion.check ?? criterion.text}`;
 	return `judged: ${criterion.text}`;
-}
-
-function criterionDone(criterion: LoopCriterion): boolean {
-	return criterion.met || (criterion.kind === "judged" && criterion.approved === true);
 }
 
 /** Goal state still lives in its own entries; a live goal owns the session. */
@@ -537,6 +539,74 @@ export default function loopExtension(pi: ExtensionAPI) {
 		loop = applyDelta(loop, { turn: loop.turn + 1, updatedAt: Date.now() });
 		appendEntry("delta", { loopId: loop.id, delta: { turn: loop.turn, updatedAt: loop.updatedAt } });
 		mirrorCurrent(ctx);
+	});
+
+	function checkNotice(state: LoopState, report: LoopCheckReport): { message: string; level: "info" | "warning" } | null {
+		if (report.allDone) {
+			return {
+				message: `Loop ${state.name} is ready for review (${doneCount(state)}/${state.criteria.length} criteria). /loop approve or /loop resume.`,
+				level: "info",
+			};
+		}
+		const failed = report.repeatedFailure;
+		if (failed) {
+			const count = failed.lastCheck?.identicalFailures ?? state.brakes.identicalFailures;
+			return {
+				message: `Loop ${state.name} stopped: ${failed.check ?? failed.text} failed identically ${count} times.`,
+				level: "warning",
+			};
+		}
+		return null;
+	}
+
+	// Checks run at the final actionable boundary so they see the tree after
+	// retries, and never on an aborted run. Entries are returned rather than
+	// appended so the boundary commits them atomically.
+	pi.on("agent_before_settle", async (event, ctx) => {
+		const current = loop;
+		if (!current || current.status !== "active" || event.outcome !== "completed") return;
+		// A queued follow-up starts another run that is about to redo the work;
+		// the controller pauses on it instead of certifying this tree.
+		if (event.context.pendingMessages.length > 0) return;
+		if (!current.criteria.some((criterion) => criterion.kind === "check" && criterion.check)) return;
+		let report: LoopCheckReport;
+		try {
+			report = await runLoopChecks(current, { cwd: ctx.cwd });
+		} catch (error) {
+			ctx.ui.notify(`loop: checks could not run: ${error instanceof Error ? error.message : String(error)}`, "error");
+			return;
+		}
+		// A command may have paused, edited, or replaced the loop while checks ran.
+		if (!loop || loop.id !== current.id || loop.status !== "active") return;
+		const transition = checkTransition(report.criteria, current.brakes.identicalFailures);
+		// A cache-only settle with no transition has nothing new to persist.
+		if (report.ran.length === 0 && !transition) return;
+		const delta: LoopDelta = {
+			criteria: report.criteria,
+			status: transition?.status ?? "active",
+			updatedAt: Date.now(),
+		};
+		if (transition?.status === "stopped") {
+			delta.stopReason = transition.stopReason ?? "repeated_failure";
+			delta.stopDetail = transition.stopDetail;
+		} else {
+			delta.stopReason = null;
+			delta.stopDetail = null;
+		}
+		loop = applyDelta(loop, delta);
+		mirrorCurrent(ctx);
+		const notice = checkNotice(loop, report);
+		if (notice) ctx.ui.notify(notice.message, notice.level);
+		return {
+			entries: [
+				...event.entries,
+				{
+					type: "custom",
+					customType: LOOP_ENTRY_TYPE,
+					data: { version: LOOP_STATE_VERSION, action: "delta", loopId: loop.id, delta } satisfies LoopEntryData,
+				},
+			],
+		};
 	});
 
 	pi.registerCommand("loop", {

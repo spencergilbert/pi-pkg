@@ -36,6 +36,12 @@ export interface LoopCheckResult {
 	digest?: string;
 	/** Tail of the output, enough to carry the failure into the next prompt. */
 	tail?: string;
+	/** Tree fingerprint the result was gathered at; results are cached on it. */
+	fingerprint?: string;
+	/** Consecutive failures with the same digest, feeding the failure brake. */
+	identicalFailures?: number;
+	/** The runner killed the command at its time limit. */
+	timedOut?: boolean;
 }
 
 export interface LoopCriterion {
@@ -230,6 +236,10 @@ export function normalizeCheckResult(value: unknown): LoopCheckResult | undefine
 		durationMs: raw.durationMs === undefined ? undefined : nonNegativeInt(raw.durationMs, 0),
 		digest: nonEmpty(raw.digest),
 		tail: stringOrUndefined(raw.tail),
+		fingerprint: nonEmpty(raw.fingerprint),
+		identicalFailures:
+			typeof raw.identicalFailures === "number" ? nonNegativeInt(raw.identicalFailures, 0) : undefined,
+		timedOut: raw.timedOut === true ? true : undefined,
 	};
 }
 
@@ -419,8 +429,13 @@ export function metCount(loop: LoopState): number {
 }
 
 /** Met by a check, or approved as a judged criterion by the user. */
+export function criterionDone(criterion: LoopCriterion): boolean {
+	return criterion.met || (criterion.kind === "judged" && criterion.approved === true);
+}
+
+/** Met by a check, or approved as a judged criterion by the user. */
 export function doneCount(loop: LoopState): number {
-	return loop.criteria.filter((criterion) => criterion.met || (criterion.kind === "judged" && criterion.approved)).length;
+	return loop.criteria.filter(criterionDone).length;
 }
 
 /** User-editable part of a criterion. Results and evidence are not editable. */
