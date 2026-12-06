@@ -17,7 +17,7 @@
  *                               start a loop; --check criteria start it active
  *   /loop edit                  edit { name, request, criteria } as JSON
  *   /loop approve               accept a ready-for-review loop (terminal)
- *   /loop pause                 stop continuing, keep state
+ *   /loop pause                 abort the run in flight, then stop continuing
  *   /loop resume                continue a paused, stopped, or review loop
  *   /loop clear                 remove the current loop
  *
@@ -26,7 +26,10 @@
  * only when the state changes, never by a ticker. Stopping or reaching review
  * writes one notification; a continuing turn stays quiet. The notify
  * extension keeps the final assistant text as its body and fires on
- * `agent_settled`, so a loop's continuations do not notify.
+ * `agent_settled`, so a loop's continuations do not notify. Pausing while a
+ * run is in flight aborts that run: otherwise the model keeps working with
+ * tool definitions that now reject it, and the pause only takes effect after
+ * the turn it was meant to stop.
  *
  * A loop without --check starts as a draft and triggers one planning turn in
  * which the model proposes criteria through loop_propose_criteria. Criteria
@@ -763,6 +766,8 @@ export default function loopExtension(pi: ExtensionAPI) {
 						return;
 					}
 					setStatus(ctx, "paused");
+					// A pause that lands mid-run must stop that run, not wait for it.
+					if (!ctx.isIdle()) ctx.abort();
 					return;
 				}
 				case "resume": {

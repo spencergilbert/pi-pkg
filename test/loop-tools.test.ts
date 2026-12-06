@@ -28,6 +28,7 @@ interface FakeContext {
 	cwd: string;
 	hasUI: boolean;
 	isIdle(): boolean;
+	abort(): void;
 	ui: {
 		notify(message: string, level?: string): void;
 		confirm(title: string, body: string): Promise<boolean>;
@@ -52,6 +53,7 @@ function harness(options: { hasUI?: boolean } = {}) {
 	const statuses = new Map<string, string | undefined>();
 	let active: string[] = [];
 	let idle = true;
+	let aborts = 0;
 
 	const pi = {
 		registerTool(definition: FakeTool) {
@@ -78,6 +80,9 @@ function harness(options: { hasUI?: boolean } = {}) {
 		cwd,
 		hasUI: options.hasUI ?? false,
 		isIdle: () => idle,
+		abort() {
+			aborts += 1;
+		},
 		ui: {
 			notify(message: string) {
 				notifications.push(message);
@@ -134,6 +139,9 @@ function harness(options: { hasUI?: boolean } = {}) {
 		setIdle(value: boolean) {
 			idle = value;
 		},
+		get aborts() {
+			return aborts;
+		},
 		run,
 		command,
 		call,
@@ -181,6 +189,24 @@ test("the footer status follows the loop and clears with it", async (t) => {
 
 	await h.command("clear");
 	assert.equal(h.getStatus("loop"), undefined);
+});
+
+test("pause aborts a run in flight but not an idle loop", async (t) => {
+	const h = harness();
+	t.after(h.cleanup);
+
+	await h.run("session_start");
+	await h.command('fix the suite --check "true"');
+
+	h.setIdle(false);
+	await h.command("pause");
+	assert.equal(h.aborts, 1, "pause mid-run aborts the run");
+	assert.match(h.getStatus("loop") ?? "", /paused/);
+
+	h.setIdle(true);
+	await h.command("resume");
+	await h.command("pause");
+	assert.equal(h.aborts, 1, "pause while idle does not abort");
 });
 
 test("a draft activates only loop_propose_criteria and clear removes it", async (t) => {

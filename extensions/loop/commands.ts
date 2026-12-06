@@ -25,7 +25,7 @@ export const LOOP_COMMANDS: readonly LoopCompletion[] = [
 	{ value: "status", label: "status", description: "show the current loop, or recent loops when idle" },
 	{ value: "edit", label: "edit", description: "edit the contract as JSON" },
 	{ value: "approve", label: "approve", description: "accept a ready-for-review loop" },
-	{ value: "pause", label: "pause", description: "stop continuing, keep state" },
+	{ value: "pause", label: "pause", description: "abort the run in flight and stop continuing" },
 	{ value: "resume", label: "resume", description: "continue a paused or stopped loop" },
 	{ value: "clear", label: "clear", description: "remove the current loop" },
 ];
@@ -49,7 +49,7 @@ export const LOOP_USAGE = [
 	`  ${LOOP_START_USAGE}`,
 	"  /loop edit                  edit { name, request, criteria } as JSON",
 	"  /loop approve               accept a ready-for-review loop (terminal)",
-	"  /loop pause                 stop continuing, keep state",
+	"  /loop pause                 abort the run in flight, then stop continuing",
 	"  /loop resume                continue a paused, stopped, or review loop",
 	"  /loop clear                 remove the current loop",
 ].join("\n");
