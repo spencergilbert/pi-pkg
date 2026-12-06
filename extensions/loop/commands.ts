@@ -1,0 +1,77 @@
+/**
+ * `/loop` command surface.
+ *
+ * One table drives the header usage, the argument completer, and argument
+ * parsing, so a command cannot be registered without being documented or
+ * completed. Pure and dependency-free so it can be unit-tested with
+ * `node --test`.
+ */
+
+export type LoopVerb = "status" | "edit" | "approve" | "pause" | "resume" | "clear" | "start";
+
+export interface LoopCommandRequest {
+	verb: LoopVerb;
+	request: string;
+}
+
+export interface LoopCompletion {
+	value: string;
+	label: string;
+	description: string;
+}
+
+/** Subcommands accepted after `/loop`; everything else is request text. */
+export const LOOP_COMMANDS: readonly LoopCompletion[] = [
+	{ value: "status", label: "status", description: "show the current loop, or recent loops when idle" },
+	{ value: "edit", label: "edit", description: "edit the contract as JSON" },
+	{ value: "approve", label: "approve", description: "accept a ready-for-review loop" },
+	{ value: "pause", label: "pause", description: "stop continuing, keep state" },
+	{ value: "resume", label: "resume", description: "continue a paused or stopped loop" },
+	{ value: "clear", label: "clear", description: "remove the current loop" },
+];
+
+/** Flags accepted when starting a loop. */
+export const LOOP_FLAGS: readonly LoopCompletion[] = [
+	{ value: "--name", label: "--name", description: "name the loop" },
+	{ value: "--check", label: "--check", description: 'add a check criterion (repeatable)' },
+	{ value: "--max-turns", label: "--max-turns", description: "stop after N turns" },
+	{ value: "--", label: "--", description: "treat the rest as request text" },
+];
+
+const SUBCOMMANDS = new Set<string>(LOOP_COMMANDS.map((command) => command.value));
+
+export const LOOP_START_USAGE = '/loop <request> [--name n] [--check "cmd"]… [--max-turns N]';
+
+export const LOOP_USAGE = [
+	"Usage:",
+	"  /loop                       show the current loop",
+	"  /loop status                show the current loop (same as a bare /loop)",
+	`  ${LOOP_START_USAGE}`,
+	"  /loop edit                  edit { name, request, criteria } as JSON",
+	"  /loop approve               accept a ready-for-review loop (terminal)",
+	"  /loop pause                 stop continuing, keep state",
+	"  /loop resume                continue a paused, stopped, or review loop",
+	"  /loop clear                 remove the current loop",
+].join("\n");
+
+export function parseLoopArgs(args: string): LoopCommandRequest {
+	const trimmed = args.trim();
+	if (!trimmed) return { verb: "status", request: "" };
+	const match = /^(\S+)/.exec(trimmed);
+	const word = (match?.[1] ?? "").toLowerCase();
+	const rest = trimmed.slice(match?.[1].length ?? 0).trim();
+	if (SUBCOMMANDS.has(word)) return { verb: word as LoopVerb, request: rest };
+	return { verb: "start", request: trimmed };
+}
+
+/**
+ * Complete the token being typed: subcommands at the start, flags once the
+ * token begins with `-`. An empty prefix offers the whole subcommand table.
+ */
+export function loopArgumentCompletions(prefix: string): LoopCompletion[] | null {
+	const trimmed = prefix.trim();
+	const token = trimmed === "" ? "" : (trimmed.split(/\s+/).at(-1) ?? "");
+	const source = token.startsWith("-") ? LOOP_FLAGS : LOOP_COMMANDS;
+	const matches = source.filter((item) => item.value.startsWith(token));
+	return matches.length > 0 ? [...matches] : null;
+}

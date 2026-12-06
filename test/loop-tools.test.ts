@@ -32,6 +32,7 @@ interface FakeContext {
 		notify(message: string, level?: string): void;
 		confirm(title: string, body: string): Promise<boolean>;
 		editor(title: string, text: string): Promise<string | undefined>;
+		setStatus(id: string, text: string | undefined): void;
 	};
 	sessionManager: { getBranch(): unknown[]; getSessionId(): string };
 }
@@ -47,6 +48,7 @@ function harness(options: { hasUI?: boolean } = {}) {
 	const commands = new Map<string, { handler: (args: string, ctx: FakeContext) => Promise<void> }>();
 	const entries: unknown[] = [];
 	const notifications: string[] = [];
+	const statuses = new Map<string, string | undefined>();
 	let active: string[] = [];
 	let idle = true;
 
@@ -81,6 +83,9 @@ function harness(options: { hasUI?: boolean } = {}) {
 			},
 			confirm: async () => true,
 			editor: async () => undefined,
+			setStatus(id: string, text: string | undefined) {
+				statuses.set(id, text);
+			},
 		},
 		sessionManager: { getBranch: () => entries, getSessionId: () => "test-session" },
 	};
@@ -116,6 +121,7 @@ function harness(options: { hasUI?: boolean } = {}) {
 		entries,
 		notifications,
 		tool: (name: string) => tools.get(name),
+		getStatus: (id: string) => statuses.get(id),
 		getActiveTools: () => [...active],
 		setActiveTools(names: string[]) {
 			active = [...names];
@@ -153,6 +159,23 @@ test("no loop: get_loop returns a hint, report_loop errors clearly", async (t) =
 	assert.match(payload.hint, /\/loop/);
 	await assert.rejects(() => h.call("report_loop", { summary: "anything" }), /no loop exists/i);
 	assert.deepEqual(h.getActiveTools(), []);
+});
+
+test("the footer status follows the loop and clears with it", async (t) => {
+	const h = harness();
+	t.after(h.cleanup);
+
+	await h.run("session_start");
+	assert.equal(h.getStatus("loop"), undefined);
+
+	await h.command('fix the suite --check "true"');
+	assert.match(h.getStatus("loop") ?? "", /^fix-the-suite · active · turn 0\/40 · 0\/1 met · checks pending$/);
+
+	await h.command("pause");
+	assert.match(h.getStatus("loop") ?? "", /^fix-the-suite · paused · /);
+
+	await h.command("clear");
+	assert.equal(h.getStatus("loop"), undefined);
 });
 
 test("a draft activates only loop_propose_criteria and clear removes it", async (t) => {

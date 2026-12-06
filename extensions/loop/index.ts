@@ -12,6 +12,7 @@
  *
  * Usage:
  *   /loop                       show the current loop, or recent ones when idle
+ *   /loop status                show the current loop (same as a bare /loop)
  *   /loop <request> [--name n] [--check "cmd"]… [--max-turns N]
  *                               start a loop; --check criteria start it active
  *   /loop edit                  edit { name, request, criteria } as JSON
@@ -19,6 +20,13 @@
  *   /loop pause                 stop continuing, keep state
  *   /loop resume                continue a paused, stopped, or review loop
  *   /loop clear                 remove the current loop
+ *
+ * While a loop is current the footer carries one status line derived from
+ * state — `name · status · turn N/M · criteria met · last check` — refreshed
+ * only when the state changes, never by a ticker. Stopping or reaching review
+ * writes one notification; a continuing turn stays quiet. The notify
+ * extension keeps the final assistant text as its body and fires on
+ * `agent_settled`, so a loop's continuations do not notify.
  *
  * A loop without --check starts as a draft and triggers one planning turn in
  * which the model proposes criteria through loop_propose_criteria. Criteria
@@ -54,6 +62,7 @@ import { Type } from "typebox";
 
 import { parseStartArgs, type StartArgs } from "./args.ts";
 import { checkTransition, runLoopChecks, type CheckTransition, type LoopCheckReport } from "./checks.ts";
+import { loopArgumentCompletions, LOOP_USAGE, parseLoopArgs } from "./commands.ts";
 import {
 	continuationPrompt,
 	escapeXmlText,
@@ -91,42 +100,13 @@ import {
 	type LoopEntryData,
 	type LoopState,
 } from "./state.ts";
+import { loopNotice, loopStatusLine, LOOP_STATUS_ID } from "./status.ts";
 import { deleteLoopMirror, ensureLoopExcludes, recentLoops, writeLoopMirror } from "./storage.ts";
 
 const RECENT_LOOP_LIMIT = 5;
 
 /** Registered inactive; `syncTools` activates only what the current loop can use. */
 const LOOP_TOOL_NAMES = ["get_loop", "report_loop", "loop_propose_criteria"] as const;
-
-const LOOP_USAGE = [
-	"Usage:",
-	"  /loop                       show the current loop",
-	'  /loop <request> [--name n] [--check "cmd"]… [--max-turns N]',
-	"  /loop edit                  edit { name, request, criteria } as JSON",
-	"  /loop approve               accept a ready-for-review loop (terminal)",
-	"  /loop pause                 stop continuing, keep state",
-	"  /loop resume                continue a paused, stopped, or review loop",
-	"  /loop clear                 remove the current loop",
-].join("\n");
-
-type LoopVerb = "status" | "edit" | "approve" | "pause" | "resume" | "clear" | "start";
-
-interface LoopCommandRequest {
-	verb: LoopVerb;
-	request: string;
-}
-
-const SUBCOMMANDS = new Set<LoopVerb>(["status", "edit", "approve", "pause", "resume", "clear"]);
-
-function parseLoopArgs(args: string): LoopCommandRequest {
-	const trimmed = args.trim();
-	if (!trimmed) return { verb: "status", request: "" };
-	const match = /^(\S+)/.exec(trimmed);
-	const word = (match?.[1] ?? "").toLowerCase();
-	const rest = trimmed.slice(match?.[1].length ?? 0).trim();
-	if (SUBCOMMANDS.has(word as LoopVerb)) return { verb: word as LoopVerb, request: rest };
-	return { verb: "start", request: trimmed };
-}
 
 function formatTimestamp(ms: number): string {
 	const date = new Date(ms);
@@ -364,6 +344,11 @@ export default function loopExtension(pi: ExtensionAPI) {
 		} satisfies LoopEntryData);
 	}
 
+	/** One footer line, rewritten only when the loop state changes. */
+	function refreshStatus(ctx: ExtensionContext): void {
+		ctx.ui.setStatus(LOOP_STATUS_ID, loop ? loopStatusLine(loop, displayName(ctx, loop)) : undefined);
+	}
+
 	function mirrorCurrent(ctx: ExtensionContext): void {
 		if (!loop) return;
 		try {
@@ -378,6 +363,7 @@ export default function loopExtension(pi: ExtensionAPI) {
 		ensureExcludes(ctx);
 		mirrorCurrent(ctx);
 		syncTools();
+		refreshStatus(ctx);
 	}
 
 	function showMessage(content: string): void {
@@ -446,6 +432,7 @@ export default function loopExtension(pi: ExtensionAPI) {
 		appendEntry("set", { loopId: loop.id, loop });
 		mirrorCurrent(ctx);
 		syncTools();
+		refreshStatus(ctx);
 		showMessage(summary(ctx, loop));
 	}
 
@@ -507,6 +494,7 @@ export default function loopExtension(pi: ExtensionAPI) {
 		appendEntry("set", { loopId: next.id, loop: next });
 		mirrorCurrent(ctx);
 		syncTools();
+		refreshStatus(ctx);
 		if (previous && isUnfinishedLoop(previous)) {
 			try {
 				deleteLoopMirror(ctx.cwd, previous);
@@ -559,6 +547,7 @@ export default function loopExtension(pi: ExtensionAPI) {
 		appendEntry("set", { loopId: loop.id, loop });
 		mirrorCurrent(ctx);
 		syncTools();
+		refreshStatus(ctx);
 		showMessage(summary(ctx, loop));
 	}
 
@@ -586,6 +575,7 @@ export default function loopExtension(pi: ExtensionAPI) {
 		appendEntry("set", { loopId: loop.id, loop });
 		mirrorCurrent(ctx);
 		syncTools();
+		refreshStatus(ctx);
 		const lines = [
 			`Loop ${displayName(ctx, loop)} approved.`,
 			"",
@@ -682,6 +672,7 @@ export default function loopExtension(pi: ExtensionAPI) {
 		loop = plan.state;
 		mirrorCurrent(ctx);
 		syncTools();
+		refreshStatus(ctx);
 		const entries = [...event.entries];
 		entries.push({
 			type: "custom",
@@ -722,7 +713,9 @@ export default function loopExtension(pi: ExtensionAPI) {
 			appendEntry("delta", { loopId: loop.id, delta });
 			mirrorCurrent(ctx);
 			syncTools();
-			ctx.ui.notify(`Loop ${loop.name} paused: run aborted. /loop resume to continue.`, "info");
+			refreshStatus(ctx);
+			const notice = loopNotice(loop);
+			if (notice) ctx.ui.notify(notice.message, notice.level);
 		}
 		runLoop = null;
 		runToolCalls = 0;
@@ -731,18 +724,7 @@ export default function loopExtension(pi: ExtensionAPI) {
 
 	pi.registerCommand("loop", {
 		description: "Run a loop: a request with criteria and evidence until review",
-		getArgumentCompletions: (prefix: string) => {
-			const items = [
-				{ value: "status", label: "status", description: "show the current loop" },
-				{ value: "edit", label: "edit", description: "edit the contract as JSON" },
-				{ value: "approve", label: "approve", description: "accept a ready-for-review loop" },
-				{ value: "pause", label: "pause", description: "stop continuing, keep state" },
-				{ value: "resume", label: "resume", description: "continue a paused or stopped loop" },
-				{ value: "clear", label: "clear", description: "remove the current loop" },
-			];
-			const filtered = items.filter((item) => item.value.startsWith(prefix.trimStart()));
-			return filtered.length > 0 ? filtered : null;
-		},
+		getArgumentCompletions: loopArgumentCompletions,
 		handler: async (args, ctx) => {
 			ensureExcludes(ctx);
 			const command = parseLoopArgs(args);
@@ -807,6 +789,7 @@ export default function loopExtension(pi: ExtensionAPI) {
 					loop = null;
 					appendEntry("clear", { loopId: cleared.id, loop: null });
 					syncTools();
+					refreshStatus(ctx);
 					try {
 						deleteLoopMirror(ctx.cwd, cleared);
 					} catch (error) {
@@ -876,6 +859,7 @@ export default function loopExtension(pi: ExtensionAPI) {
 			appendEntry("delta", { loopId: loop.id, delta });
 			mirrorCurrent(ctx);
 			syncTools();
+			refreshStatus(ctx);
 			const payload = { loop: loopSnapshot(loop) };
 			return {
 				content: [{ type: "text", text: JSON.stringify(payload, null, 2) }],
@@ -939,6 +923,7 @@ export default function loopExtension(pi: ExtensionAPI) {
 			appendEntry("set", { loopId: loop.id, loop });
 			mirrorCurrent(ctx);
 			syncTools();
+			refreshStatus(ctx);
 			return {
 				content: [
 					{

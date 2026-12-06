@@ -20,12 +20,12 @@ import {
 	criterionDone,
 	doneCount,
 	LOOP_UI_MESSAGE_TYPE,
-	stopReasonLabel,
 	type LoopCriterion,
 	type LoopDelta,
 	type LoopState,
 	type LoopStopReason,
 } from "./state.ts";
+import { loopNotice, type LoopNotice } from "./status.ts";
 import type { CheckTransition } from "./checks.ts";
 
 export const LOOP_PLAN_MESSAGE_TYPE = "loop-plan";
@@ -36,10 +36,7 @@ export const CONTINUATION_TAIL_LINES = 20;
 
 export type AgentOutcome = "completed" | "aborted" | "error";
 
-export interface LoopNotice {
-	message: string;
-	level: "info" | "warning";
-}
+export type { LoopNotice };
 
 export interface SettleInput {
 	outcome: AgentOutcome;
@@ -252,30 +249,6 @@ export function filterLoopContext<T>(messages: T[], loop: LoopState | null): T[]
 	});
 }
 
-function noticeFor(loop: LoopState): LoopNotice {
-	const name = loop.name;
-	const done = `${doneCount(loop)}/${loop.criteria.length} criteria`;
-	switch (loop.status) {
-		case "ready_for_review":
-			return {
-				message: `Loop ${name} is ready for review (${done}). /loop approve or /loop resume.`,
-				level: "info",
-			};
-		case "paused":
-			return {
-				message: `Loop ${name} paused: ${loop.stopReason ? stopReasonLabel(loop.stopReason) : "stopped"}${loop.stopDetail ? ` — ${loop.stopDetail}` : ""}. /loop resume to continue.`,
-				level: loop.stopReason === "aborted" || loop.stopReason === "follow_up" ? "info" : "warning",
-			};
-		case "stopped":
-			return {
-				message: `Loop ${name} stopped: ${loop.stopReason ? stopReasonLabel(loop.stopReason) : "stopped"}${loop.stopDetail ? ` — ${loop.stopDetail}` : ""}. /loop resume to continue.`,
-				level: "warning",
-			};
-		default:
-			return { message: "", level: "info" };
-	}
-}
-
 function pausePlan(loop: LoopState, reason: LoopStopReason, detail: string, now: number): SettlePlan {
 	const delta: LoopDelta = {
 		status: "paused",
@@ -284,7 +257,7 @@ function pausePlan(loop: LoopState, reason: LoopStopReason, detail: string, now:
 		updatedAt: now,
 	};
 	const state = applyDelta(loop, delta);
-	return { state, delta, continuation: false, notice: noticeFor(state) };
+	return { state, delta, continuation: false, notice: loopNotice(state) ?? undefined };
 }
 
 /**
@@ -341,6 +314,6 @@ export function planSettle(loop: LoopState, input: SettleInput): SettlePlan {
 		state,
 		delta,
 		continuation: state.status === "active",
-		notice: state.status === "active" ? undefined : noticeFor(state),
+		notice: state.status === "active" ? undefined : (loopNotice(state) ?? undefined),
 	};
 }
