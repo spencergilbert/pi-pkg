@@ -2,7 +2,7 @@
 
 All notable changes to pi-pkg are documented here. Versions match the Git tags.
 
-## Unreleased
+## 0.5.0
 
 * A loop's check results merge only onto criteria whose kind, text, and command are unchanged, so a `/loop edit` that rewrites a check command no longer inherits the previous pass: the edited criterion stays unmet with no last result and reaches `ready_for_review` only after its own run. A failed `git status` returns no tree fingerprint instead of an empty one, which had dropped untracked paths and let `runLoopChecks` reuse the previous settle's results. `/loop edit` re-reads the loop after the editor closes and merges only the fields it owns, so a settle or `report_loop` committed while the dialog was open is no longer reverted — including an `active` → `ready_for_review` transition — and an edit is refused if the loop was cleared or replaced.
 * `--since-last` no longer advances its anchor after a partial review: a length stop, a non-zero exit, a provider error, or a cancel leaves the anchor where it was, since recording the tip would skip the work the review never read — the findings are still injected and the usage line marks them `partial: true` while keeping `outcome: ok`. A review that included uncommitted work records that too, so a git `--since-last` refuses with the revision the last review printed and asks for a commit or an explicit revision instead of re-reading the same working tree; jj is unaffected, because its working-copy commit snapshots the files. The temp patch directory is removed on every path after it is written, not only after the reviewer exits, so a cancel between the prompt and the spawn, or a spawn that throws, no longer leaves `/tmp/pi-review-*` behind.
