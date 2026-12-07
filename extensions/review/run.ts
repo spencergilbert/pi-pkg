@@ -318,12 +318,13 @@ export async function runReview(host: ReviewHost, argsText: string): Promise<voi
 			}
 			if (last.dirty) {
 				// The anchor names a commit, but that review included the working
-				// tree, so the delta would re-read the same uncommitted work.
+				// tree, so the delta re-reads that work. Repeating effort is the
+				// safe direction — skipping is not — and refusing here would be
+				// permanent, since committing does not rewrite the record.
 				host.notify(
-					`review: the last review (${shortRevision(last.reviewed)}) included uncommitted changes, so --since-last would read them again; commit them or pass an explicit revision`,
+					`review: the last review (${shortRevision(last.reviewed)}) included uncommitted changes; this delta reads them again alongside anything committed since`,
 					"warning",
 				);
-				return;
 			}
 			const anchored = await resolveBaseline(run, root, vcs, last.reviewed);
 			if ("error" in anchored) {

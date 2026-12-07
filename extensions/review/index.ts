@@ -5,8 +5,9 @@
  * process, with a context that holds the requester's words and the diff but not
  * this session's reasoning, and with no write tools declared at all:
  *
- *     pi -p --no-session --no-extensions --no-mcp --tools read,grep,find,ls
- *           [--model <reviewer>] [--thinking <level>] <prompt>
+ *     pi --mode json --session-dir <session dir>/review/ --no-extensions
+ *           --no-mcp --tools read,grep,find,ls [--model <reviewer>]
+ *           [--thinking <level>] <prompt>
  *
  * The findings come back as one `review` message, and a clean review records the
  * revision it covered as one `review-state` session entry; nothing else

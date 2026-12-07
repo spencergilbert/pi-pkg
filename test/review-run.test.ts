@@ -580,7 +580,7 @@ function gitTable(overrides: Record<string, ExecLike> = {}): Record<string, Exec
 	};
 }
 
-test("a dirty git review records the uncommitted work, and --since-last then refuses", async () => {
+test("a dirty git review records the uncommitted work and --since-last repeats it with a warning", async () => {
 	const first = fake({
 		vcs: gitTable({ "git status --porcelain=v1 --untracked-files=all": { code: 0, stdout: " M x\n", stderr: "" } }),
 	});
@@ -594,11 +594,11 @@ test("a dirty git review records the uncommitted work, and --since-last then ref
 		reviewed: { reviewed: GIT_HEAD, baseline: "`HEAD` (uncommitted changes only)", dirty: true },
 	});
 	await runReview(second.host, "--since-last");
-	assert.equal(second.reviewerCalls.length, 0, "the delta would re-read the same uncommitted work");
+	assert.equal(second.reviewerCalls.length, 1, "repeating work is safe; refusing is not");
 	const warning = second.notified.find((entry) => entry.level === "warning");
 	assert.match(warning?.message ?? "", /included uncommitted changes/);
 	assert.match(warning?.message ?? "", /111111111111/, "names the revision the last review printed");
-	assert.match(warning?.message ?? "", /commit them or pass an explicit revision/);
+	assert.match(warning?.message ?? "", /reads them again/);
 });
 
 test("--since-last still runs after a clean git review", async () => {

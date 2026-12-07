@@ -256,8 +256,10 @@ export async function collectChangeset(run: Run, root: string, baseline: Baselin
 	let dirty = false;
 	if (!jj) {
 		const status = await run("git", ["status", "--porcelain=v1", "--untracked-files=all"], root);
-		if (status.code !== 0) return { error: `the working-tree status failed: ${failureText(status)}` };
-		dirty = status.stdout.trim() !== "";
+		// Status only decides the anchor, and unknown is reported as dirty: a
+		// failed probe (unreadable untracked directory, a huge tree past the
+		// timeout) must not lose a review that has everything else it needs.
+		dirty = status.code !== 0 || status.stdout.trim() !== "";
 	}
 
 	const head = await text(

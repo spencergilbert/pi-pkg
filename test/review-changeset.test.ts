@@ -241,7 +241,7 @@ test("collectChangeset asks git for the range plus the untracked list", async ()
 	assert.deepEqual(calls[1]?.args, ["diff", "--no-ext-diff", "--find-renames", from]);
 });
 
-test("a clean git tree is not dirty, and a failed status is an error", async () => {
+test("a clean git tree is not dirty, and a failed status degrades to dirty", async () => {
 	const from = SHA;
 	const clean = recorder({
 		[`git log --oneline --no-decorate ${from}..HEAD`]: { code: 0, stdout: "abc1234 add the thing\n" },
@@ -259,10 +259,12 @@ test("a clean git tree is not dirty, and a failed status is an error", async () 
 		[`git diff --no-ext-diff --stat ${from}`]: { code: 0, stdout: " x | 1 +\n" },
 		"git ls-files --others --exclude-standard": { code: 0, stdout: "" },
 		"git status --porcelain=v1 --untracked-files=all": { code: 1, stdout: "", stderr: "index is locked" },
+		"git rev-parse HEAD": { code: 0, stdout: "headrev\n" },
 	});
+	// The probe only decides the anchor, and untracked files come from ls-files,
+	// so a failed status must not lose the review.
 	const result = await collectChangeset(broken.run, "/repo", baseline({ vcs: "git", from }));
-	assert.ok("error" in result);
-	assert.match(result.error, /the working-tree status failed: index is locked/);
+	assert.equal(unwrap(result).dirty, true);
 });
 
 test("a failed diff is an error, not an empty change set", async () => {
