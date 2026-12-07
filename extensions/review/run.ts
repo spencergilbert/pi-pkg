@@ -134,7 +134,7 @@ export interface ReviewHost {
 	notify(message: string, level: "info" | "warning" | "error"): void;
 	/** One `review` message in the transcript. */
 	inject(content: string, options?: { triggerTurn?: boolean }): void;
-	/** Directory for reviewer sessions. Created, and pruned, by the host. */
+	/** Directory for reviewer sessions. Created by the host; never pruned. */
 	sessionDir(): Promise<string>;
 	/** Session files in `dir`, newest first. */
 	listSessions(dir: string): Promise<string[]>;

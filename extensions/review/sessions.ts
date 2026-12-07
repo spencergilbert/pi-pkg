@@ -27,9 +27,13 @@ export function reviewSessionDir(env: NodeJS.ProcessEnv = process.env, agentDir:
 	return join(base, "review");
 }
 
+export const USAGE_LOG = "usage.jsonl";
+
 /** Session files in `dir`, newest first. A missing directory is empty, not an error. */
 export async function listSessions(dir: string): Promise<string[]> {
-	const entries = await readdir(dir).catch(() => [] as string[]);
+	// `usage.jsonl` lives in the same directory but is not a session; without
+	// this the "new session" would be found by absence rather than by kind.
+	const entries = (await readdir(dir).catch(() => [] as string[])).filter((name) => name !== USAGE_LOG);
 	const dated = await Promise.all(
 		entries.map(async (name) => {
 			const path = join(dir, name);

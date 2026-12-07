@@ -252,7 +252,7 @@ export async function collectChangeset(run: Run, root: string, baseline: Baselin
 		const listed = await run("git", ["ls-files", "--others", "--exclude-standard"], root);
 		// Empty output is a clean tree, not a failure; only a non-zero exit is.
 		if (listed.code !== 0) {
-			return { error: "the untracked-file listing failed; the change set would be incomplete" };
+			return { error: `the untracked-file listing failed: ${failureText(listed)}; the change set would be incomplete` };
 		}
 		untracked = listed.stdout.split("\n").filter(Boolean);
 	}

@@ -275,9 +275,16 @@ test("a failed diff is an error, not an empty change set", async () => {
 });
 
 test("a diff that timed out is a failure, not a partial change set", async () => {
-	const { run } = recorder({});
-	const killed = await run("git", ["diff"], "/repo");
-	assert.equal(killed.code, 1);
+	const from = SHA;
+	// `vcsRun` reports a killed probe as exit 1, so this is the shape the review
+	// actually sees when the 30s probe timeout fires.
+	const { run } = recorder({
+		[`git log --oneline --no-decorate ${from}..HEAD`]: { code: 0, stdout: "abc\n" },
+		[`git diff --no-ext-diff --find-renames ${from}`]: { code: 1, stdout: "", stderr: "killed" },
+	});
+	const result = await collectChangeset(run, "/repo", baseline({ vcs: "git", from }));
+	assert.ok("error" in result);
+	assert.match(result.error, /the diff failed/);
 });
 
 test("truncation is a byte measurement at the inline limit", async () => {

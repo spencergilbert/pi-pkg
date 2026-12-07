@@ -514,11 +514,13 @@ test("--since-last falls back to the trunk fork point when the anchor is gone", 
 		vcs: jjTable({
 			[`jj log -r ${LAST} -n 1 --no-graph -T commit_id`]: { code: 1, stdout: "", stderr: "no such revision" },
 		}),
-		reviewed: { reviewed: LAST, baseline: "the fork point" },
+		reviewed: { reviewed: LAST, baseline: "the fork point", dirty: true },
 	});
 	await runReview(host, "--since-last");
 
-	assert.ok(notified.some((entry) => entry.message.includes("is gone; reviewing since the trunk fork point")));
+	const warnings = notified.filter((entry) => entry.level === "warning");
+	assert.equal(warnings.length, 1, "a gone anchor explains itself once");
+	assert.match(warnings[0]?.message ?? "", /is gone; reviewing since the trunk fork point/);
 	assert.equal(reviewerCalls.length, 1);
 	assert.match(injected[0] ?? "", /Baseline: the fork point with/);
 	assert.equal(recorded[0]?.baseline.startsWith("the fork point"), true);
@@ -589,6 +591,7 @@ test("a dirty git review records the uncommitted work and --since-last repeats i
 	assert.equal(first.recorded[0]?.reviewed, GIT_HEAD);
 	assert.equal(first.recorded[0]?.dirty, true);
 
+
 	const second = fake({
 		vcs: {
 			...gitTable(),
@@ -598,12 +601,15 @@ test("a dirty git review records the uncommitted work and --since-last repeats i
 			[`git log --oneline --no-decorate ${GIT_HEAD}..HEAD`]: { code: 0, stdout: "abc1234 since\n", stderr: "" },
 			[`git diff --no-ext-diff --find-renames ${GIT_HEAD}`]: { code: 0, stdout: "diff --git a/y b/y\n", stderr: "" },
 			[`git diff --no-ext-diff --stat ${GIT_HEAD}`]: { code: 0, stdout: " y | 1 +\n", stderr: "" },
+			// Still dirty: the delta re-reads that work, so the anchor stays so.
+			"git status --porcelain=v1 --untracked-files=all": { code: 0, stdout: " M y\n", stderr: "" },
 		},
 		reviewed: { reviewed: GIT_HEAD, baseline: "`HEAD` (uncommitted changes only)", dirty: true },
 	});
 	await runReview(second.host, "--since-last");
 	assert.equal(second.reviewerCalls.length, 1, "repeating work is safe; refusing is not");
 	assert.match(second.injected[0] ?? "", /Baseline: the last review \(111111111111\)/);
+	assert.equal(second.recorded[0]?.dirty, true, "a re-reading delta keeps the anchor dirty");
 	const warning = second.notified.find((entry) => entry.level === "warning");
 	assert.match(warning?.message ?? "", /included uncommitted changes/);
 	assert.match(warning?.message ?? "", /111111111111/, "names the revision the last review printed");
