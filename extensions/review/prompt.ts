@@ -127,7 +127,7 @@ Then the cross-boundary check: when the change introduces or alters a type, vari
 
 Only report a finding when all four hold:
 
-- **Introduced here.** Not pre-existing, not an improvement you would have made anyway.
+- **Introduced or exposed here.** The change creates the defect, or makes an existing one reachable. A pre-existing defect you merely noticed in a touched file belongs under "Pre-existing", not in the findings.
 - **You can name the trigger.** The input, call path, or configuration that makes it fire.
 - **The author would fix it.** Given the trigger and the impact, they would change the code.
 - **Real in this code, not in general.** Not a pattern you dislike, not a violation of a contract you have not read.
@@ -147,7 +147,9 @@ Markdown, one block per finding, worst first:
 
 Two or three sentences: the trigger, the impact, and what would fix it.
 
-Finish with a single final line that starts \`**Verdict:**\` — either \`no findings — the change set holds\` or a one-line summary of the blocking ones. Nothing else after it.`,
+If you noticed defects in touched files that the change neither introduced nor exposed, list them under a final \`## Pre-existing\` section as one line each — file, line, and what is wrong. That section is informational: it never affects the verdict and never blocks anything.
+
+Finish with a single final line that starts \`**Verdict:**\` — either \`no findings — the change set holds\` or a one-line summary of the blocking findings, or of the pre-existing list when that is all there is. Nothing else after it.`,
 	);
 
 	return `${sections.join("\n\n")}\n`;

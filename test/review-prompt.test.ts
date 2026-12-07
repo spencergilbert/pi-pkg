@@ -106,3 +106,11 @@ test("an oversized diffstat is capped, so the patch fallback can still fit", () 
 	assert.equal(prompt.split("\n").filter((line) => /file-\d+\.ts/.test(line)).length, 80);
 	assert.match(prompt, /It is written to `\/tmp\/patches\/diff-1\.patch`\./);
 });
+
+test("findings are attributed, and pre-existing ones never block", () => {
+	const prompt = buildReviewPrompt({ spec, changeset: changeset() });
+	assert.match(prompt, /Introduced or exposed here/);
+	assert.match(prompt, /belongs under "Pre-existing"/);
+	assert.match(prompt, /## Pre-existing/);
+	assert.match(prompt, /never affects the verdict/);
+});
