@@ -309,10 +309,13 @@ function omitRuntimePaths(status: string): string {
  * Tracked changes against HEAD. Before the first commit there is no HEAD, so
  * the index listing and the worktree-vs-index diff stand in for it.
  */
-async function trackedChanges(root: string, head: string): Promise<string> {
-	if (head) return (await gitOutput(root, ["diff", "HEAD", "--binary", "--no-ext-diff", "--"])) ?? "";
-	const index = (await gitOutput(root, ["ls-files", "-s", "--"])) ?? "";
-	const worktree = (await gitOutput(root, ["diff", "--binary", "--no-ext-diff", "--"])) ?? "";
+async function trackedChanges(root: string, head: string): Promise<string | null> {
+	// `null` means "unknown", not "unchanged": a failed diff must not fingerprint
+	// as an empty one, or a changed tree inherits the previous settle's results.
+	if (head) return gitOutput(root, ["diff", "HEAD", "--binary", "--no-ext-diff", "--"]);
+	const index = await gitOutput(root, ["ls-files", "-s", "--"]);
+	const worktree = await gitOutput(root, ["diff", "--binary", "--no-ext-diff", "--"]);
+	if (index === null || worktree === null) return null;
 	return `index:${index}\0worktree:${worktree}`;
 }
 
@@ -332,6 +335,7 @@ export async function fingerprintTree(cwd: string): Promise<string | null> {
 		(await gitOutput(root, ["status", "--porcelain=v1", "-z", "--untracked-files=all"])) ?? "",
 	);
 	const tracked = await trackedChanges(root, head);
+	if (tracked === null) return null;
 
 	const hash = createHash("sha256");
 	hash.update(`head:${head}\0status:${status}\0tracked:${createHash("sha256").update(tracked).digest("hex")}\0`);

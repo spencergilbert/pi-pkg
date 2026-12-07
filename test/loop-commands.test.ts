@@ -46,7 +46,12 @@ test("parseLoopArgs recognizes verbs and keeps everything else as a request", ()
 	assert.deepEqual(parseLoopArgs(""), { verb: "status", request: "" });
 	assert.deepEqual(parseLoopArgs("  STATUS "), { verb: "status", request: "" });
 	assert.deepEqual(parseLoopArgs("pause"), { verb: "pause", request: "" });
-	assert.deepEqual(parseLoopArgs("status show"), { verb: "status", request: "show" });
+	// A verb is only a verb when it is the whole argument: no verb takes request
+	// text, so an ordinary sentence must not mutate the loop.
+	assert.deepEqual(parseLoopArgs("pause the flaky test"), { verb: "start", request: "pause the flaky test" });
+	assert.deepEqual(parseLoopArgs("status show"), { verb: "start", request: "status show" });
+	assert.deepEqual(parseLoopArgs("-- pause the flaky test"), { verb: "start", request: "pause the flaky test" });
+	assert.deepEqual(parseLoopArgs("--clear"), { verb: "start", request: "--clear" });
 	assert.deepEqual(parseLoopArgs("fix the tests --check 'npm test'"), {
 		verb: "start",
 		request: "fix the tests --check 'npm test'",

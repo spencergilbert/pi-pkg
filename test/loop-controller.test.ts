@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import test from "node:test";
 
 import {
+	applyCheckResults,
 	continuationPrompt,
 	filterLoopContext,
 	progressSignature,
@@ -216,4 +217,37 @@ test("context filter keeps the newest planning prompt only while drafting", () =
 	const messages = [planA, planB, { role: "user", content: "hi" }];
 	assert.deepEqual(filterLoopContext(messages, draft), [planB, messages[2]]);
 	assert.deepEqual(filterLoopContext(messages, null), [messages[2]]);
+});
+
+test("a paused, stopped, or reviewed loop carries no continuation", () => {
+	const loop = activeLoop();
+	const continuation = { role: "custom", customType: LOOP_CONTINUATION_MESSAGE_TYPE, details: { loopId: loop.id } };
+	const messages = [{ role: "user", content: "hello" }, continuation];
+	for (const status of ["paused", "stopped", "ready_for_review", "draft"] as const) {
+		assert.deepEqual(filterLoopContext(messages, { ...loop, status }), [messages[0]], status);
+	}
+	assert.equal(filterLoopContext(messages, loop).length, 2);
+});
+
+test("a loop that is not running exposes no prompt section", () => {
+	const loop = activeLoop();
+	assert.match(loopPromptSection(loop) ?? "", /is in progress/);
+	assert.match(loopPromptSection({ ...loop, status: "draft", criteria: [] }) ?? "", /is being drafted/);
+	for (const status of ["paused", "stopped", "ready_for_review", "approved"] as const) {
+		assert.equal(loopPromptSection({ ...loop, status }), null, status);
+	}
+});
+
+test("check results merge onto the live criteria, so an edit wins", () => {
+	const loop = activeLoop();
+	const first = loop.criteria[0]!;
+	const live = [{ ...first, text: "the edited text" }];
+	const checked = [{ ...first, met: true, lastCheck: { at: 1, exitCode: 0 } }];
+	const merged = applyCheckResults(live, checked);
+	assert.equal(merged[0]?.text, "the edited text");
+	assert.equal(merged[0]?.met, true);
+	assert.deepEqual(merged[0]?.lastCheck, { at: 1, exitCode: 0 });
+	// A criterion the edit removed is not resurrected by the report.
+	const added = [...live, { ...first, id: "extra" }];
+	assert.equal(applyCheckResults(added, checked).length, 2);
 });

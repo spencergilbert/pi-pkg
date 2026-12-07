@@ -173,9 +173,11 @@ export function continuationPrompt(loop: LoopState): string {
  * the section changes only when the contract changes.
  */
 export function loopPromptSection(loop: LoopState): string | null {
-	if (loop.status === "approved") return null;
+	// Outside draft and active the loop is not in progress and exposes no tools,
+	// so a section describing work to do would only contradict get_loop.
+	if (loop.status !== "draft" && loop.status !== "active") return null;
 	const lines = [
-		`Loop "${loop.name}" is in progress.`,
+		loop.status === "draft" ? `Loop "${loop.name}" is being drafted.` : `Loop "${loop.name}" is in progress.`,
 		"",
 		"Request:",
 		`<untrusted_loop_request>${escapeXmlText(loop.request)}</untrusted_loop_request>`,
@@ -198,6 +200,18 @@ export function loopPromptSection(loop: LoopState): string | null {
 		"The harness runs check criteria and keeps the loop going until they pass; only checks and the user mark criteria met.",
 	);
 	return lines.join("\n");
+}
+
+/**
+ * Merge check results onto the live criteria by id: a `/loop edit` that landed
+ * while the checks ran wins, and its criteria are the ones settled.
+ */
+export function applyCheckResults(live: LoopCriterion[], checked: LoopCriterion[]): LoopCriterion[] {
+	const byId = new Map(checked.map((criterion) => [criterion.id, criterion]));
+	return live.map((criterion) => {
+		const result = byId.get(criterion.id);
+		return result === undefined ? criterion : { ...criterion, met: result.met, lastCheck: result.lastCheck };
+	});
 }
 
 /** A message the context filter understands; session messages are structurally compatible. */
@@ -238,12 +252,11 @@ export function filterLoopContext<T>(messages: T[], loop: LoopState | null): T[]
 			return loop?.status === "draft" && messageLoopId(message) === loop.id && index === lastPlanIndex;
 		}
 		if (message.customType === LOOP_CONTINUATION_MESSAGE_TYPE) {
-			return (
-				loop !== null &&
-				loop.status !== "approved" &&
-				messageLoopId(message) === loop.id &&
-				index === lastContinuationIndex
-			);
+			// Only an active loop is told to keep going: a paused, stopped, or
+			// review-ready loop must not carry "the harness continues" into its
+			// next turn, and a continuation queued just before a pause must not
+			// start one more.
+			return loop !== null && loop.status === "active" && messageLoopId(message) === loop.id && index === lastContinuationIndex;
 		}
 		return true;
 	});

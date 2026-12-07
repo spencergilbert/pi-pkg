@@ -94,6 +94,7 @@ import {
 	LOOP_CONTINUATION_MESSAGE_TYPE,
 	LOOP_PLAN_MESSAGE_TYPE,
 	loopPromptSection,
+	applyCheckResults,
 	planSettle,
 } from "./controller.ts";
 import {
@@ -745,8 +746,10 @@ let runningChecks: AbortController | null = null;
 				});
 				// A command may have paused, edited, or replaced the loop while checks ran.
 				if (!loop || loop.id !== current.id || loop.status !== "active") return;
-				criteria = report.criteria;
-				transition = checkTransition(report.criteria, current.brakes.identicalFailures);
+				// Merge by id onto the live contract: an edit made while the checks
+				// ran is newer than the criteria the report was built from.
+				criteria = applyCheckResults(loop.criteria, report.criteria);
+				transition = checkTransition(criteria, loop.brakes.identicalFailures);
 			} catch (error) {
 				ctx.ui.notify(`loop: checks could not run: ${error instanceof Error ? error.message : String(error)}`, "error");
 			} finally {
@@ -754,7 +757,8 @@ let runningChecks: AbortController | null = null;
 			}
 		}
 
-		const plan = planSettle(current, {
+		// `loop` may have moved while the checks ran; settle from the live state.
+		const plan = planSettle(loop ?? current, {
 			outcome: event.outcome,
 			pendingMessages,
 			baseline,

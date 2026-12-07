@@ -60,8 +60,12 @@ export function parseLoopArgs(args: string): LoopCommandRequest {
 	const match = /^(\S+)/.exec(trimmed);
 	const word = (match?.[1] ?? "").toLowerCase();
 	const rest = trimmed.slice(match?.[1].length ?? 0).trim();
-	if (SUBCOMMANDS.has(word)) return { verb: word as LoopVerb, request: rest };
-	return { verb: "start", request: trimmed };
+	// A subcommand is the whole argument: no loop verb accepts request text, so
+	// `/loop pause the flaky test` is a request to create a loop, not a pause.
+	if (rest === "" && SUBCOMMANDS.has(word)) return { verb: word as LoopVerb, request: "" };
+	// `--` is the explicit escape for a request that happens to open with a verb.
+	const escaped = trimmed.startsWith("-- ") ? trimmed.slice(3).trim() : trimmed;
+	return { verb: "start", request: escaped };
 }
 
 /**

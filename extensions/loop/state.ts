@@ -356,8 +356,10 @@ export function normalizeLoop(value: unknown, fallbackNow = Date.now()): LoopSta
 		criteria,
 		progress: normalizeProgress(raw.progress, createdAt),
 		brakes: normalizeBrakes(raw.brakes),
-		stopReason: effectiveStatus === "stopped" ? stopReason : undefined,
-		stopDetail: effectiveStatus === "stopped" ? nonEmpty(raw.stopDetail) : undefined,
+		// Pause records why it paused too; dropping it on reload loses the only
+		// explanation the user gets for a loop that stopped mid-run.
+		stopReason: effectiveStatus === "stopped" || effectiveStatus === "paused" ? stopReason : undefined,
+		stopDetail: effectiveStatus === "stopped" || effectiveStatus === "paused" ? nonEmpty(raw.stopDetail) : undefined,
 	};
 }
 

@@ -286,3 +286,11 @@ test("resuming restarts the consecutive counters but keeps their evidence", () =
 	assert.equal(resumed.criteria[0]?.lastCheck?.identicalFailures, 0);
 	assert.equal(resumed.criteria[0]?.lastCheck?.tail, "1 failing");
 });
+
+test("a paused loop keeps why it paused through a reload", () => {
+	const loop = createLoop("ship it --check true", { now: NOW });
+	const paused = { ...loop, status: "paused" as const, stopReason: "aborted" as const, stopDetail: "the run was aborted" };
+	const normalized = normalizeLoop({ ...paused, version: 1 }, NOW + 1);
+	assert.equal(normalized?.stopReason, "aborted");
+	assert.equal(normalized?.stopDetail, "the run was aborted");
+});
