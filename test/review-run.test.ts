@@ -262,12 +262,12 @@ test("bad arguments and an empty change set are refused, not spawned", async () 
 
 test("--model overrides the session model", () => {
 	const host = { cwd: "/repo", model: "session/model", thinking: "low" } as ReviewHost;
-	const argv = reviewerArgv({ showSpec: false, quiet: false, sinceLast: false, model: "other/reviewer" }, host, "/state/review", "prompt");
+	const argv = reviewerArgv({ showSpec: false, quiet: false, sinceLast: false, help: false, model: "other/reviewer" }, host, "/state/review", "prompt");
 	assert.equal(argv[argv.indexOf("--model") + 1], "other/reviewer");
 });
 
 test("reviewerArgv omits --model when the session has none", () => {
-	const argv = reviewerArgv({ showSpec: false, quiet: false, sinceLast: false }, { cwd: "/repo", thinking: "low" } as ReviewHost, "/state/review", "prompt");
+	const argv = reviewerArgv({ showSpec: false, quiet: false, sinceLast: false, help: false }, { cwd: "/repo", thinking: "low" } as ReviewHost, "/state/review", "prompt");
 	assert.deepEqual(argv, [
 		"--mode",
 		"json",
@@ -629,4 +629,12 @@ test("--since-last still runs after a clean git review", async () => {
 	});
 	await runReview(host, "--since-last");
 	assert.equal(reviewerCalls.length, 1);
+});
+
+test("--help prints the usage block and spawns nothing", async () => {
+	const { host, reviewerCalls, injected } = fake();
+	await runReview(host, "--help");
+	assert.equal(reviewerCalls.length, 0);
+	assert.match(injected[0] ?? "", /^Usage:/);
+	assert.match(injected[0] ?? "", /--since-last/);
 });

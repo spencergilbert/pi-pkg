@@ -28,6 +28,79 @@ import type { LoopContract, UserMessage } from "./spec.ts";
 
 export const THINKING_LEVELS = ["off", "minimal", "low", "medium", "high", "xhigh", "max"] as const;
 
+/** Completion item shape; structurally the editor's, so this module stays pure. */
+export interface ReviewCompletion {
+	value: string;
+	label: string;
+	description: string;
+}
+
+/** Every flag, in the order the usage block lists them. */
+export const REVIEW_FLAGS: readonly ReviewCompletion[] = [
+	{ value: "--for", label: "--for", description: "pin the spec to literal text or a file" },
+	{ value: "--model", label: "--model", description: "review with another model (provider/id)" },
+	{ value: "--thinking", label: "--thinking", description: "override the session thinking level" },
+	{ value: "--since-last", label: "--since-last", description: "review the delta since the last completed review" },
+	{ value: "--show-spec", label: "--show-spec", description: "print the spec and provenance, spawn nothing" },
+	{ value: "--quiet", label: "--quiet", description: "report the findings without starting a turn" },
+	{ value: "--help", label: "--help", description: "print the usage block" },
+];
+
+export const REVIEW_USAGE = [
+	"Usage:",
+	"  /review                     review since the trunk fork point",
+	"  /review <ref>               review since a revision (a delta when it is the revision the last review printed)",
+	"  /review --since-last        review the delta since the last completed review",
+	'  /review --for "<text>"      pin the spec to literal text',
+	"  /review --for <path>        pin the spec to a file",
+	"  /review --model <spec>      review with another model",
+	"  /review --thinking <level>  override the session's thinking level",
+	"  /review --show-spec         print the spec and provenance, spawn nothing",
+	"  /review --quiet             report the findings without starting a turn",
+].join("\n");
+
+const THINKING_COMPLETIONS: readonly ReviewCompletion[] = THINKING_LEVELS.map((level) => ({
+	value: level,
+	label: level,
+	description: `thinking level ${level}`,
+}));
+
+/** The token being typed, and the one before it, with a trailing space handled. */
+function tokensOf(prefix: string): { tokens: string[]; token: string; previous: string | undefined } {
+	const tokens = tokenize(prefix);
+	const afterSpace = prefix.endsWith(" ") || tokens.length === 0;
+	return {
+		tokens,
+		token: afterSpace ? "" : (tokens[tokens.length - 1] as string),
+		previous: afterSpace ? tokens[tokens.length - 1] : tokens[tokens.length - 2],
+	};
+}
+
+/**
+ * Argument completion for `/review`. Flags while a flag is being typed (or at an
+ * empty token), thinking levels after `--thinking`, and nothing for a revision
+ * or `--for` value — those are free text, and inventing candidates would be
+ * worse than offering none.
+ */
+export function reviewArgumentCompletions(prefix: string): ReviewCompletion[] | null {
+	const { tokens, token, previous } = tokensOf(prefix);
+	const used = new Set(tokens.filter((entry) => entry.startsWith("--")));
+
+	// A value position wins over the flag list: after `--thinking ` the useful
+	// candidates are levels, not more flags.
+	if (previous === "--thinking" && !token.startsWith("-")) {
+		const items = THINKING_COMPLETIONS.filter((level) => level.value.startsWith(token));
+		return items.length > 0 ? [...items] : null;
+	}
+
+	if (token.startsWith("-") || token === "") {
+		const items = REVIEW_FLAGS.filter((flag) => !used.has(flag.value) && flag.value.startsWith(token));
+		return items.length > 0 ? [...items] : null;
+	}
+
+	return null;
+}
+
 export type ThinkingLevelArg = (typeof THINKING_LEVELS)[number];
 
 export interface ReviewArgs {
@@ -40,6 +113,8 @@ export interface ReviewArgs {
 	model?: string;
 	thinking?: ThinkingLevelArg;
 	showSpec: boolean;
+	/** `--help`: print the usage block instead of reviewing. */
+	help: boolean;
 	/** Report the findings without starting a turn in the main session. */
 	quiet: boolean;
 	/** Set instead of throwing; the handler reports it and stops. */
@@ -78,7 +153,7 @@ export function tokenize(input: string): string[] {
 
 export function parseReviewArgs(input: string): ReviewArgs {
 	const tokens = tokenize(input);
-	const args: ReviewArgs = { showSpec: false, quiet: false, sinceLast: false };
+	const args: ReviewArgs = { showSpec: false, quiet: false, sinceLast: false, help: false };
 	const positionals: string[] = [];
 
 	for (let index = 0; index < tokens.length; index += 1) {
@@ -89,6 +164,10 @@ export function parseReviewArgs(input: string): ReviewArgs {
 		}
 		if (token === "--quiet") {
 			args.quiet = true;
+			continue;
+		}
+		if (token === "--help") {
+			args.help = true;
 			continue;
 		}
 		if (token === "--since-last") {
@@ -112,7 +191,9 @@ export function parseReviewArgs(input: string): ReviewArgs {
 			}
 			continue;
 		}
-		if (token.startsWith("--")) return { ...args, error: `unknown option ${JSON.stringify(token)}` };
+		if (token.startsWith("--")) {
+			return { ...args, error: `unknown option ${JSON.stringify(token)}; /review --help lists them` };
+		}
 		positionals.push(token);
 	}
 

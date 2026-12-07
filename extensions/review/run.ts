@@ -42,7 +42,14 @@ import {
 	type Changeset,
 	type Run,
 } from "./changeset.ts";
-import { parseReviewArgs, resolveForSpec, specSources, type EntryLike, type ReviewArgs } from "./inputs.ts";
+import {
+	parseReviewArgs,
+	resolveForSpec,
+	REVIEW_USAGE,
+	specSources,
+	type EntryLike,
+	type ReviewArgs,
+} from "./inputs.ts";
 import { buildReviewPrompt, MAX_PROMPT_BYTES, provenanceLine } from "./prompt.ts";
 import { assembleSpec, renderSpec, type Spec } from "./spec.ts";
 import {
@@ -247,6 +254,10 @@ export async function runReview(host: ReviewHost, argsText: string): Promise<voi
 	const args = parseReviewArgs(argsText);
 	if (args.error) {
 		host.notify(`review: ${args.error}`, "error");
+		return;
+	}
+	if (args.help) {
+		host.inject(REVIEW_USAGE);
 		return;
 	}
 	if (!host.isIdle()) {

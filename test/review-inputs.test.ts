@@ -5,8 +5,11 @@ import {
 	loopContractFrom,
 	messagesFrom,
 	parseReviewArgs,
+	REVIEW_FLAGS,
 	resolveForSpec,
+	reviewArgumentCompletions,
 	specSources,
+	THINKING_LEVELS,
 	tokenize,
 } from "../extensions/review/inputs.ts";
 
@@ -21,24 +24,24 @@ test("tokenize keeps quoted runs together", () => {
 });
 
 test("no arguments means the default baseline", () => {
-	assert.deepEqual(parseReviewArgs(""), { showSpec: false, quiet: false, sinceLast: false });
-	assert.deepEqual(parseReviewArgs("   "), { showSpec: false, quiet: false, sinceLast: false });
+	assert.deepEqual(parseReviewArgs(""), { showSpec: false, quiet: false, sinceLast: false, help: false });
+	assert.deepEqual(parseReviewArgs("   "), { showSpec: false, quiet: false, sinceLast: false, help: false });
 });
 
 test("a positional revision becomes the baseline", () => {
-	assert.deepEqual(parseReviewArgs("main"), { showSpec: false, quiet: false, sinceLast: false, ref: "main" });
-	assert.deepEqual(parseReviewArgs("4d78845e --show-spec"), { showSpec: true, quiet: false, sinceLast: false, ref: "4d78845e" });
+	assert.deepEqual(parseReviewArgs("main"), { showSpec: false, quiet: false, sinceLast: false, help: false, ref: "main" });
+	assert.deepEqual(parseReviewArgs("4d78845e --show-spec"), { showSpec: true, quiet: false, sinceLast: false, help: false, ref: "4d78845e" });
 });
 
 test("--for takes text or a path, and refuses an empty value", () => {
-	assert.deepEqual(parseReviewArgs('--for "keep exit codes"'), { showSpec: false, quiet: false, sinceLast: false, forSpec: "keep exit codes" });
-	assert.deepEqual(parseReviewArgs("--for ticket.md"), { showSpec: false, quiet: false, sinceLast: false, forSpec: "ticket.md" });
+	assert.deepEqual(parseReviewArgs('--for "keep exit codes"'), { showSpec: false, quiet: false, sinceLast: false, help: false, forSpec: "keep exit codes" });
+	assert.deepEqual(parseReviewArgs("--for ticket.md"), { showSpec: false, quiet: false, sinceLast: false, help: false, forSpec: "ticket.md" });
 	const empty = parseReviewArgs('--for ""');
 	assert.equal(empty.error, "--for needs a non-empty value");
 });
 
 test("--quiet suppresses the follow-up turn", () => {
-	assert.deepEqual(parseReviewArgs("--quiet main"), { showSpec: false, quiet: true, sinceLast: false, ref: "main" });
+	assert.deepEqual(parseReviewArgs("--quiet main"), { showSpec: false, quiet: true, sinceLast: false, help: false, ref: "main" });
 });
 
 test("--model and --thinking are parsed and validated", () => {
@@ -46,6 +49,7 @@ test("--model and --thinking are parsed and validated", () => {
 		showSpec: false,
 		quiet: false,
 		sinceLast: false,
+		help: false,
 		model: "anthropic/claude",
 		thinking: "high",
 	});
@@ -132,7 +136,37 @@ test("a malformed loop entry does not take the review down with it", () => {
 });
 
 test("--since-last is a baseline on its own", () => {
-	assert.deepEqual(parseReviewArgs("--since-last"), { showSpec: false, quiet: false, sinceLast: true });
+	assert.deepEqual(parseReviewArgs("--since-last"), { showSpec: false, quiet: false, sinceLast: true, help: false });
 	assert.match(parseReviewArgs("--since-last main").error ?? "", /two baselines/);
-	assert.deepEqual(parseReviewArgs("--since-last --quiet"), { showSpec: false, quiet: true, sinceLast: true });
+	assert.deepEqual(parseReviewArgs("--since-last --quiet"), { showSpec: false, quiet: true, sinceLast: true, help: false });
+});
+
+test("--help is parsed and needs nothing else", () => {
+	assert.deepEqual(parseReviewArgs("--help"), { showSpec: false, quiet: false, sinceLast: false, help: true });
+	assert.deepEqual(parseReviewArgs("--help --quiet"), { showSpec: false, quiet: true, sinceLast: false, help: true });
+	assert.match(parseReviewArgs("--nope").error ?? "", /--help lists them/);
+});
+
+test("completion offers flags, drops the ones already given, and knows thinking levels", () => {
+	const values = (items: ReturnType<typeof reviewArgumentCompletions>) => (items ?? []).map((item) => item.value);
+
+	assert.deepEqual(values(reviewArgumentCompletions("")), REVIEW_FLAGS.map((flag) => flag.value));
+	assert.deepEqual(values(reviewArgumentCompletions("--s")), ["--since-last", "--show-spec"]);
+	assert.deepEqual(values(reviewArgumentCompletions("--since-last ")), [
+		"--for",
+		"--model",
+		"--thinking",
+		"--show-spec",
+		"--quiet",
+		"--help",
+	]);
+	assert.deepEqual(values(reviewArgumentCompletions("--since-last --thinking ")), THINKING_LEVELS.map(String));
+	assert.deepEqual(values(reviewArgumentCompletions("--thinking hi")), ["high"]);
+});
+
+test("free-text arguments get no invented candidates", () => {
+	assert.equal(reviewArgumentCompletions("main"), null);
+	assert.equal(reviewArgumentCompletions("--for ticket"), null);
+	assert.equal(reviewArgumentCompletions("--model anth"), null);
+	assert.equal(reviewArgumentCompletions("--zzz"), null);
 });

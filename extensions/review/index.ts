@@ -27,6 +27,7 @@
  *                               changes warns, and its work is read again
  *   /review --show-spec         print the spec and provenance, spawn nothing
  *   /review --quiet             report the findings without starting a turn
+ *   /review --help              print the flags (also what Tab completes)
  *
  * While it runs, a foreground modal shows the last tool, the tool count,
  * tokens, and elapsed time — from its own clock, so a reviewer stuck between
@@ -69,6 +70,7 @@ import type { ExtensionAPI, ExtensionContext } from "@earendil-works/pi-coding-a
 import { REVIEW_ENTRY_TYPE, runReview, type ReviewHost, type SpawnedReviewer } from "./run.ts";
 import { parseRecord, splitRecords, type ReviewRecord } from "./stream.ts";
 import { createReviewModal, type ModalResult, type ReviewModal } from "./modal.ts";
+import { reviewArgumentCompletions } from "./inputs.ts";
 import { ensureSessionDir, listSessions } from "./sessions.ts";
 
 const MESSAGE_TYPE = "review";
@@ -239,6 +241,7 @@ function host(pi: ExtensionAPI, ctx: ExtensionContext, view: ReviewView): Review
 export default function reviewExtension(pi: ExtensionAPI) {
 	pi.registerCommand("review", {
 		description: "Review the change set since a baseline in a separate, read-only process.",
+		getArgumentCompletions: reviewArgumentCompletions,
 		handler: async (argsText, ctx) => {
 			if (running) {
 				ctx.ui.notify("review: a review is already running", "warning");
