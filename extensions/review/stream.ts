@@ -192,6 +192,8 @@ export interface ReviewUsageEntry {
 	tokens: number;
 	/** `ok`, `aborted`, `timeout`, or `failed`. */
 	outcome: "ok" | "aborted" | "timeout" | "failed";
+	/** The findings are marked incomplete: an early exit or a length stop. */
+	partial?: boolean;
 	exitCode?: number;
 	findingsChars: number;
 	session?: string;

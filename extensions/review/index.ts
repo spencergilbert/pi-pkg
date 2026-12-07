@@ -8,8 +8,9 @@
  *     pi -p --no-session --no-extensions --no-mcp --tools read,grep,find,ls
  *           [--model <reviewer>] [--thinking <level>] <prompt>
  *
- * The findings come back as one `review` message; nothing else persists, and
- * there is no tool for the model to call. Usage:
+ * The findings come back as one `review` message, and a clean review records the
+ * revision it covered as one `review-state` session entry; nothing else
+ * persists, and there is no tool for the model to call. Usage:
  *
  *   /review                     review since the trunk fork point
  *   /review <ref>               review since a revision (a delta, if it is the
@@ -18,7 +19,10 @@
  *   /review --for <path>        pin the spec to a file
  *   /review --model <spec>      review with another model
  *   /review --thinking <level>  override the session's thinking level
- *   /review --since-last        review the delta since the last completed review
+ *   /review --since-last        review the delta since the last completed
+ *                               review; refused when that review included
+ *                               uncommitted changes, since the anchor names a
+ *                               commit and the delta would re-read them
  *   /review --show-spec         print the spec and provenance, spawn nothing
  *   /review --quiet             report the findings without starting a turn
  *
@@ -194,8 +198,8 @@ function host(pi: ExtensionAPI, ctx: ExtensionContext, view: ReviewView): Review
 		signal: view.signal,
 		spawn: (command, args, options) => spawnReviewer(command, args, options),
 		status: view.status,
-		recordReview: (reviewed, baseline) => {
-			pi.appendEntry(REVIEW_ENTRY_TYPE, { action: "reviewed", reviewed, baseline, at: Date.now() });
+		recordReview: (reviewed, baseline, dirty) => {
+			pi.appendEntry(REVIEW_ENTRY_TYPE, { action: "reviewed", reviewed, baseline, dirty, at: Date.now() });
 		},
 		appendUsage: async (directory, line) => {
 			await mkdir(directory, { recursive: true });

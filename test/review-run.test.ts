@@ -39,7 +39,7 @@ interface FakeOptions {
 	reviewer?: (argv: string[]) => FakeReviewer;
 	messages?: string[];
 	loop?: unknown;
-	reviewed?: { reviewed: string; baseline: string };
+	reviewed?: { reviewed: string; baseline: string; dirty?: boolean };
 	explicitFile?: string;
 	idle?: boolean;
 	model?: string;
@@ -56,7 +56,7 @@ function fake(options: FakeOptions = {}) {
 	const removed: string[] = [];
 	const statuses: (((now: number) => string) | undefined)[] = [];
 	const usage: string[] = [];
-	const recorded: { reviewed: string; baseline: string }[] = [];
+	const recorded: { reviewed: string; baseline: string; dirty: boolean }[] = [];
 
 	const host: ReviewHost = {
 		cwd: "/repo",
@@ -102,8 +102,8 @@ function fake(options: FakeOptions = {}) {
 		appendUsage: async (_directory, line) => {
 			usage.push(line);
 		},
-		recordReview: (reviewed, baseline) => {
-			recorded.push({ reviewed, baseline });
+		recordReview: (reviewed, baseline, dirty) => {
+			recorded.push({ reviewed, baseline, dirty });
 		},
 		run: async (command, args) => {
 			const key = `${command} ${args.join(" ")}`;
@@ -132,7 +132,7 @@ function fake(options: FakeOptions = {}) {
 }
 
 test("a review spawns the read-only reviewer and injects its findings", async () => {
-	const { host, reviewerCalls, injected, notified } = fake({ model: "opencode-go/deepseek-v4.1-flash" });
+	const { host, reviewerCalls, injected, notified, recorded } = fake({ model: "opencode-go/deepseek-v4.1-flash" });
 	await runReview(host, "");
 
 	assert.equal(reviewerCalls.length, 1);
@@ -147,10 +147,14 @@ test("a review spawns the read-only reviewer and injects its findings", async ()
 	assert.match(injected[0] ?? "", /^\*\*Review\*\* — Spec: none — no request was captured/);
 	assert.match(injected[0] ?? "", /\*\*Verdict:\*\* one finding/);
 	assert.ok(notified.some((entry) => entry.level === "info" && entry.message.startsWith("review: reading")));
+	assert.equal(recorded.length, 1);
+	assert.equal(recorded[0]?.reviewed, SHA);
+	assert.equal(recorded[0]?.dirty, false);
+	assert.match(recorded[0]?.baseline ?? "", /the fork point with/);
 });
 
 test("findings survive a non-zero exit and are marked partial", async () => {
-	const { host, injected } = fake({
+	const { host, injected, recorded, usage } = fake({
 		reviewer: () => ({ code: 1, stdout: "### P1 — `x.ts:1` — real\n\n**Verdict:** blocking", stderr: "Response was truncated: the model reached its output token limit." }),
 	});
 	await runReview(host, "");
@@ -158,6 +162,12 @@ test("findings survive a non-zero exit and are marked partial", async () => {
 	assert.doesNotMatch(injected[0] ?? "", /did not complete/);
 	assert.match(injected[0] ?? "", /The review ended early — the reviewer exited 1\./);
 	assert.match(injected[0] ?? "", /Response was truncated/);
+	// The findings are still injected, but a review that ended early did not
+	// read the whole range, so the since-last anchor must not move.
+	assert.equal(recorded.length, 0);
+	const entry = JSON.parse(usage[0] ?? "{}");
+	assert.equal(entry.outcome, "ok");
+	assert.equal(entry.partial, true);
 });
 
 test("a silent failure is reported with the stderr tail", async () => {
@@ -322,7 +332,7 @@ test("findings come from the event stream, not stdout", async () => {
 });
 
 test("a truncated response is marked partial even when the exit code is zero", async () => {
-	const { host, injected } = fake({
+	const { host, injected, recorded, usage } = fake({
 		reviewer: () => ({
 			code: 0,
 			stdout: "### P1 — `x.ts:1`",
@@ -333,6 +343,8 @@ test("a truncated response is marked partial even when the exit code is zero", a
 	await runReview(host, "");
 	assert.match(injected[0] ?? "", /the reviewer hit its output limit/);
 	assert.doesNotMatch(injected[0] ?? "", /exited/);
+	assert.equal(recorded.length, 0, "a length stop did not read the whole range");
+	assert.equal(JSON.parse(usage[0] ?? "{}").partial, true);
 });
 
 test("cancelling during the change set stops before the reviewer starts", async () => {
@@ -510,4 +522,96 @@ test("--since-last falls back to the trunk fork point when the anchor is gone", 
 	assert.equal(reviewerCalls.length, 1);
 	assert.match(injected[0] ?? "", /Baseline: the fork point with/);
 	assert.equal(recorded[0]?.baseline.startsWith("the fork point"), true);
+});
+
+/** The same patch is written before the spawn; every exit path must remove it. */
+const HUGE_DIFF = `${"a".repeat(MAX_INLINE_DIFF_BYTES)}b`;
+
+test("a cancel after the patch is written still removes the temp directory", async () => {
+	const controller = new AbortController();
+	const { host, reviewerCalls, removed, patches } = fake({
+		vcs: jjTable({ [`jj diff --from ${SHA} --git`]: { code: 0, stdout: HUGE_DIFF, stderr: "" } }),
+	});
+	host.signal = controller.signal;
+	const listSessions = host.listSessions;
+	// Esc lands after fitPrompt wrote the patch and before the spawn.
+	host.listSessions = async (dir) => {
+		const files = await listSessions(dir);
+		controller.abort();
+		return files;
+	};
+
+	await runReview(host, "");
+	assert.equal(patches.length, 1, "the patch was written");
+	assert.equal(reviewerCalls.length, 0, "nothing was spawned");
+	assert.deepEqual(removed, ["/tmp/patches/diff-1.patch"]);
+});
+
+test("a spawn that throws still removes the temp directory", async () => {
+	const { host, removed, patches } = fake({
+		vcs: jjTable({ [`jj diff --from ${SHA} --git`]: { code: 0, stdout: HUGE_DIFF, stderr: "" } }),
+		reviewer: () => {
+			throw new Error("spawn E2BIG");
+		},
+	});
+
+	await runReview(host, "");
+	assert.equal(patches.length, 1);
+	assert.deepEqual(removed, ["/tmp/patches/diff-1.patch"]);
+});
+
+const GIT_HEAD = "1111111111111111111111111111111111111111";
+
+/** A git review of an uncommitted work tree: the diff is `git diff HEAD`. */
+function gitTable(overrides: Record<string, ExecLike> = {}): Record<string, ExecLike> {
+	return {
+		"jj root": { code: 127, stdout: "", stderr: "jj: command not found" },
+		"git rev-parse --is-inside-work-tree": { code: 0, stdout: "true\n", stderr: "" },
+		"git rev-parse --show-toplevel": { code: 0, stdout: "/repo\n", stderr: "" },
+		"git rev-parse --verify --quiet HEAD": { code: 0, stdout: `${GIT_HEAD}\n`, stderr: "" },
+		"git symbolic-ref --short refs/remotes/origin/HEAD": { code: 1, stdout: "", stderr: "" },
+		"git log --oneline --no-decorate HEAD..HEAD": { code: 0, stdout: "", stderr: "" },
+		"git diff --no-ext-diff --find-renames HEAD": { code: 0, stdout: "diff --git a/x b/x\n", stderr: "" },
+		"git diff --no-ext-diff --stat HEAD": { code: 0, stdout: " x | 1 +\n", stderr: "" },
+		"git ls-files --others --exclude-standard": { code: 0, stdout: "", stderr: "" },
+		"git status --porcelain=v1 --untracked-files=all": { code: 0, stdout: "", stderr: "" },
+		"git rev-parse HEAD": { code: 0, stdout: `${GIT_HEAD}\n`, stderr: "" },
+		...overrides,
+	};
+}
+
+test("a dirty git review records the uncommitted work, and --since-last then refuses", async () => {
+	const first = fake({
+		vcs: gitTable({ "git status --porcelain=v1 --untracked-files=all": { code: 0, stdout: " M x\n", stderr: "" } }),
+	});
+	await runReview(first.host, "");
+	assert.equal(first.recorded.length, 1);
+	assert.equal(first.recorded[0]?.reviewed, GIT_HEAD);
+	assert.equal(first.recorded[0]?.dirty, true);
+
+	const second = fake({
+		vcs: gitTable(),
+		reviewed: { reviewed: GIT_HEAD, baseline: "`HEAD` (uncommitted changes only)", dirty: true },
+	});
+	await runReview(second.host, "--since-last");
+	assert.equal(second.reviewerCalls.length, 0, "the delta would re-read the same uncommitted work");
+	const warning = second.notified.find((entry) => entry.level === "warning");
+	assert.match(warning?.message ?? "", /included uncommitted changes/);
+	assert.match(warning?.message ?? "", /111111111111/, "names the revision the last review printed");
+	assert.match(warning?.message ?? "", /commit them or pass an explicit revision/);
+});
+
+test("--since-last still runs after a clean git review", async () => {
+	const { host, reviewerCalls } = fake({
+		vcs: {
+			...gitTable(),
+			[`git rev-parse --verify --quiet ${GIT_HEAD}^{commit}`]: { code: 0, stdout: `${GIT_HEAD}\n`, stderr: "" },
+			[`git log --oneline --no-decorate ${GIT_HEAD}..HEAD`]: { code: 0, stdout: "abc1234 since\n", stderr: "" },
+			[`git diff --no-ext-diff --find-renames ${GIT_HEAD}`]: { code: 0, stdout: "diff --git a/y b/y\n", stderr: "" },
+			[`git diff --no-ext-diff --stat ${GIT_HEAD}`]: { code: 0, stdout: " y | 1 +\n", stderr: "" },
+		},
+		reviewed: { reviewed: GIT_HEAD, baseline: "`HEAD` (uncommitted changes only)", dirty: false },
+	});
+	await runReview(host, "--since-last");
+	assert.equal(reviewerCalls.length, 1);
 });

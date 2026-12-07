@@ -15,6 +15,7 @@ function changeset(overrides: Partial<Changeset> = {}): Changeset {
 		diff: "diff --git a/x b/x\n--- a/x\n+++ b/x\n@@ -1 +1 @@\n-a\n+b\n",
 		diffBytes: 60,
 		untracked: [],
+		dirty: false,
 		truncated: false,
 		diffCommand: "jj diff --from 0123456789abcdef",
 		head: "fedcba9876543210",

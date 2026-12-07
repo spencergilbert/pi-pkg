@@ -64,6 +64,12 @@ export interface Changeset {
 	diffBytes: number;
 	/** Paths git cannot diff. Always empty for jj, which snapshots them. */
 	untracked: string[];
+	/**
+	 * The range included uncommitted work, which the reviewed tip does not name.
+	 * Always false for jj: its working-copy commit snapshots the files, so the
+	 * tip a review prints already contains them.
+	 */
+	dirty: boolean;
 	truncated: boolean;
 	/** Reproduces the diff for a human; the reviewer has no shell. */
 	diffCommand: string;
@@ -243,6 +249,17 @@ export async function collectChangeset(run: Run, root: string, baseline: Baselin
 		: ((await text(run, "git", ["ls-files", "--others", "--exclude-standard"], root))?.split("\n").filter(Boolean) ??
 			[]);
 
+	// `git diff <from>` compares the baseline with the working tree, so the
+	// reviewed text can include work no commit names. Record whether it did:
+	// `--since-last` anchors on a commit, and re-reading the same uncommitted
+	// work on the next run is the whole failure this flag has to avoid.
+	let dirty = false;
+	if (!jj) {
+		const status = await run("git", ["status", "--porcelain=v1", "--untracked-files=all"], root);
+		if (status.code !== 0) return { error: `the working-tree status failed: ${failureText(status)}` };
+		dirty = status.stdout.trim() !== "";
+	}
+
 	const head = await text(
 		run,
 		vcs,
@@ -259,6 +276,7 @@ export async function collectChangeset(run: Run, root: string, baseline: Baselin
 			diff,
 			diffBytes,
 			untracked,
+			dirty,
 			truncated: diffBytes > MAX_INLINE_DIFF_BYTES,
 			diffCommand: jj ? `jj diff --from ${from}` : `git diff ${from}`,
 			head,

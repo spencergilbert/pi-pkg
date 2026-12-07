@@ -57,6 +57,7 @@ function changeset(overrides: Partial<Changeset> = {}): Changeset {
 		diff: "",
 		diffBytes: 0,
 		untracked: [],
+		dirty: false,
 		truncated: false,
 		diffCommand: "",
 		head: null,
@@ -229,13 +230,39 @@ test("collectChangeset asks git for the range plus the untracked list", async ()
 		[`git diff --no-ext-diff --find-renames ${from}`]: { code: 0, stdout: "diff --git a/x b/x\n" },
 		[`git diff --no-ext-diff --stat ${from}`]: { code: 0, stdout: " x | 1 +\n" },
 		"git ls-files --others --exclude-standard": { code: 0, stdout: "new.md\n\ndir/other.ts\n" },
+		"git status --porcelain=v1 --untracked-files=all": { code: 0, stdout: "?? new.md\n M x\n" },
 		"git rev-parse HEAD": { code: 0, stdout: "headrev\n" },
 	});
 	const result = unwrap(await collectChangeset(run, "/repo", baseline({ vcs: "git", from })));
 	assert.equal(result.head, "headrev");
 	assert.deepEqual(result.untracked, ["new.md", "dir/other.ts"]);
+	assert.equal(result.dirty, true, "the diff includes work no commit names");
 	assert.equal(result.diffCommand, `git diff ${from}`);
 	assert.deepEqual(calls[1]?.args, ["diff", "--no-ext-diff", "--find-renames", from]);
+});
+
+test("a clean git tree is not dirty, and a failed status is an error", async () => {
+	const from = SHA;
+	const clean = recorder({
+		[`git log --oneline --no-decorate ${from}..HEAD`]: { code: 0, stdout: "abc1234 add the thing\n" },
+		[`git diff --no-ext-diff --find-renames ${from}`]: { code: 0, stdout: "diff --git a/x b/x\n" },
+		[`git diff --no-ext-diff --stat ${from}`]: { code: 0, stdout: " x | 1 +\n" },
+		"git ls-files --others --exclude-standard": { code: 0, stdout: "" },
+		"git status --porcelain=v1 --untracked-files=all": { code: 0, stdout: "" },
+		"git rev-parse HEAD": { code: 0, stdout: "headrev\n" },
+	});
+	assert.equal(unwrap(await collectChangeset(clean.run, "/repo", baseline({ vcs: "git", from }))).dirty, false);
+
+	const broken = recorder({
+		[`git log --oneline --no-decorate ${from}..HEAD`]: { code: 0, stdout: "abc1234 add the thing\n" },
+		[`git diff --no-ext-diff --find-renames ${from}`]: { code: 0, stdout: "diff --git a/x b/x\n" },
+		[`git diff --no-ext-diff --stat ${from}`]: { code: 0, stdout: " x | 1 +\n" },
+		"git ls-files --others --exclude-standard": { code: 0, stdout: "" },
+		"git status --porcelain=v1 --untracked-files=all": { code: 1, stdout: "", stderr: "index is locked" },
+	});
+	const result = await collectChangeset(broken.run, "/repo", baseline({ vcs: "git", from }));
+	assert.ok("error" in result);
+	assert.match(result.error, /the working-tree status failed: index is locked/);
 });
 
 test("a failed diff is an error, not an empty change set", async () => {

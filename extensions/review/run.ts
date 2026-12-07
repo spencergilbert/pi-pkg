@@ -25,8 +25,9 @@
  *   large diff can take seconds, so the display shows a phase line and every
  *   probe is followed by a cancel check: an Esc there declines to spawn rather
  *   than leaving a reviewer running with nobody watching for it.
- * - **No review state.** Nothing is written except the findings message and,
- *   for a large change set, a patch file in the temp directory.
+ * - **No review state.** Nothing is written except the findings message, one
+ *   `review-state` entry naming the revision a clean review covered, and a
+ *   patch file in the temp directory while a large change set is reviewed.
  */
 
 import {
@@ -36,6 +37,7 @@ import {
 	isEmpty,
 	repoRoot,
 	resolveBaseline,
+	shortRevision,
 	type BaselineResolution,
 	type Changeset,
 	type Run,
@@ -63,6 +65,8 @@ export const REVIEW_ENTRY_TYPE = "review-state";
 export interface ReviewedAnchor {
 	reviewed: string;
 	baseline: string;
+	/** The review covered uncommitted changes, which `reviewed` does not name. */
+	dirty: boolean;
 }
 
 /** Newest completed review on the branch, newest first. */
@@ -77,6 +81,7 @@ export function lastReviewed(entries: readonly EntryLike[]): ReviewedAnchor | un
 		return {
 			reviewed: record.reviewed,
 			baseline: typeof record.baseline === "string" ? record.baseline : "unknown",
+			dirty: record.dirty === true,
 		};
 	}
 	return undefined;
@@ -125,7 +130,7 @@ export interface ReviewHost {
 	/** Append one JSONL record to `<directory>/usage.jsonl`. */
 	appendUsage(directory: string, line: string): Promise<void>;
 	/** Record the revision a completed review covered, for `--since-last`. */
-	recordReview(reviewed: string, baseline: string): void;
+	recordReview(reviewed: string, baseline: string, dirty: boolean): void;
 	notify(message: string, level: "info" | "warning" | "error"): void;
 	/** One `review` message in the transcript. */
 	inject(content: string, options?: { triggerTurn?: boolean }): void;
@@ -204,6 +209,19 @@ function minutes(ms: number): number {
 }
 
 /**
+ * Whether the reviewer read the whole range. Only a clean review may move the
+ * `--since-last` anchor: a length stop or an early exit left work unread, and
+ * recording the tip anyway would skip exactly that work next time.
+ */
+function cleanReview(exit: ExitStatus, progress: ReviewProgress, aborted: boolean): boolean {
+	if (aborted || progress.aborted) return false;
+	if (exit.code !== 0) return false;
+	if (progress.stopReason === "length") return false;
+	if (progress.error) return false;
+	return true;
+}
+
+/**
  * Build a prompt the OS will accept. Returns the text and the patch path, which
  * is created when the diff was already too large or when the first attempt
  * overflowed the argv budget.
@@ -258,10 +276,14 @@ export async function runReview(host: ReviewHost, argsText: string): Promise<voi
 	let exit: ExitStatus = { code: null, signal: null, stderr: "" };
 	let session: string | undefined;
 	let outcome: ReviewUsageEntry["outcome"] = "failed";
+	/** The findings were marked incomplete, so the anchor must not move. */
+	let partial = false;
 	let attempted = false;
 	let sessions: string | undefined;
 	let baseline = "unknown";
-	let record: string | undefined;
+	let anchor: ReviewedAnchor | undefined;
+	/** Owned from `fitPrompt` until the final cleanup, so no exit path leaks it. */
+	let patchPath: string | undefined;
 
 	host.status((now) => (phase ? `review: ${phase}…` : statusLine(progress, now - started)));
 
@@ -292,6 +314,15 @@ export async function runReview(host: ReviewHost, argsText: string): Promise<voi
 			const last = lastReviewed(host.branch());
 			if (!last) {
 				host.notify("review: no earlier review in this session; run /review once first", "warning");
+				return;
+			}
+			if (last.dirty) {
+				// The anchor names a commit, but that review included the working
+				// tree, so the delta would re-read the same uncommitted work.
+				host.notify(
+					`review: the last review (${shortRevision(last.reviewed)}) included uncommitted changes, so --since-last would read them again; commit them or pass an explicit revision`,
+					"warning",
+				);
 				return;
 			}
 			const anchored = await resolveBaseline(run, root, vcs, last.reviewed);
@@ -337,7 +368,9 @@ export async function runReview(host: ReviewHost, argsText: string): Promise<voi
 		}
 
 		phase = "starting the reviewer";
-		const { prompt, patchPath } = await fitPrompt(host, args, spec, changeset);
+		const fitted = await fitPrompt(host, args, spec, changeset);
+		const prompt = fitted.prompt;
+		patchPath = fitted.patchPath;
 		sessions = await host.sessionDir();
 		const before = await host.listSessions(sessions);
 		if (cancelled()) return;
@@ -359,15 +392,13 @@ export async function runReview(host: ReviewHost, argsText: string): Promise<voi
 			return;
 		}
 
-		try {
-			// Fold eagerly: the painter reads `progress` whenever the display ticks.
-			for await (const record of spawned.records) {
-				progress = progressFrom(progress, record);
-			}
-			exit = await spawned.done;
-		} finally {
-			if (patchPath) await host.removePatch(patchPath);
+		// Fold eagerly: the painter reads `progress` whenever the display ticks.
+		// The outer cleanup owns the patch, so a cancel or a throw here cannot
+		// leave it behind.
+		for await (const record of spawned.records) {
+			progress = progressFrom(progress, record);
 		}
+		exit = await spawned.done;
 
 		session = (await host.listSessions(sessions)).find((file) => !before.includes(file));
 		const where = session ? `\n\nReviewer session: \`${session}\`` : "";
@@ -420,11 +451,16 @@ export async function runReview(host: ReviewHost, argsText: string): Promise<voi
 		if (findings) {
 			const trigger = !args.quiet;
 			outcome = "ok";
-			// The next `--since-last` starts where this review ended; an empty
-			// delta never records, or the anchor would move unread.
-			if (changeset.head) record = changeset.head;
+			const note = earlyNote(exit, progress);
+			partial = note !== "";
+			// The next `--since-last` starts where this review ended. A partial
+			// review must not move the anchor past work it never read; an empty
+			// delta never records either, or the anchor would move unread.
+			if (changeset.head && cleanReview(exit, progress, controller.signal.aborted || timedOut)) {
+				anchor = { reviewed: changeset.head, baseline, dirty: changeset.dirty };
+			}
 			host.inject(
-				findingsMessage(spec, changeset, `${findings}${earlyNote(exit, progress)}${where}${trigger ? TRIAGE : ""}`),
+				findingsMessage(spec, changeset, `${findings}${note}${where}${trigger ? TRIAGE : ""}`),
 				{ triggerTurn: trigger },
 			);
 			return;
@@ -448,7 +484,15 @@ export async function runReview(host: ReviewHost, argsText: string): Promise<voi
 		clearTimeout(timer);
 		host.signal?.removeEventListener("abort", forwardAbort);
 		host.status(undefined);
-		if (record) host.recordReview(record, baseline);
+		// Covers every path after `fitPrompt`: a cancel before the spawn and a
+		// throwing spawn leak the mkdtemp directory otherwise. Clearing the path
+		// first keeps the removal idempotent if cleanup ever runs twice.
+		if (patchPath) {
+			const stale = patchPath;
+			patchPath = undefined;
+			await host.removePatch(stale).catch(() => undefined);
+		}
+		if (anchor) host.recordReview(anchor.reviewed, anchor.baseline, anchor.dirty);
 		// One line per review, cancels included: this is the thinking-level ledger.
 		// Validation failures (no repository, nothing changed) are not reviews.
 		try {
@@ -466,6 +510,7 @@ export async function runReview(host: ReviewHost, argsText: string): Promise<voi
 						turns: progress.turns,
 						tokens: progress.tokens,
 						outcome,
+						partial: partial || undefined,
 						exitCode: exit.code ?? undefined,
 						findingsChars: progress.findings?.length ?? 0,
 						session,
