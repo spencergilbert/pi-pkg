@@ -10,8 +10,10 @@
  *           [--thinking <level>] <prompt>
  *
  * The findings come back as one `review` message, and a clean review records the
- * revision it covered as one `review-state` session entry; nothing else
- * persists, and there is no tool for the model to call. Usage:
+ * revision it covered as one `review-state` session entry. What else persists is
+ * deliberate: the reviewer's own session under `<session dir>/review/`, one
+ * JSONL usage record per review, and that anchor. There is no tool for the model
+ * to call. Usage:
  *
  *   /review                     review since the trunk fork point
  *   /review <ref>               review since a revision (a delta, if it is the
@@ -21,9 +23,8 @@
  *   /review --model <spec>      review with another model
  *   /review --thinking <level>  override the session's thinking level
  *   /review --since-last        review the delta since the last completed
- *                               review; refused when that review included
- *                               uncommitted changes, since the anchor names a
- *                               commit and the delta would re-read them
+ *                               review; a review that included uncommitted
+ *                               changes warns, and its work is read again
  *   /review --show-spec         print the spec and provenance, spawn nothing
  *   /review --quiet             report the findings without starting a turn
  *

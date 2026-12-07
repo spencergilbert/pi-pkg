@@ -325,3 +325,16 @@ test("baselineLabel names the origin of the baseline", () => {
 	assert.equal(baselineLabel(baseline({ origin: "explicit", from: SHA, ref: "main" })), "`main` (0123456789ab)");
 	assert.equal(baselineLabel(baseline({ origin: "explicit", from: SHA, ref: SHA })), "`0123456789ab`");
 });
+
+test("a failed untracked listing refuses rather than reviewing an incomplete set", async () => {
+	const from = SHA;
+	const run = recorder({
+		[`git log --oneline --no-decorate ${from}..HEAD`]: { code: 0, stdout: "abc1234 add the thing\n" },
+		[`git diff --no-ext-diff --find-renames ${from}`]: { code: 0, stdout: "diff --git a/x b/x\n" },
+		[`git diff --no-ext-diff --stat ${from}`]: { code: 0, stdout: " x | 1 +\n" },
+		"git ls-files --others --exclude-standard": { code: 1, stdout: "", stderr: "fatal: not a git repository" },
+	});
+	const result = await collectChangeset(run.run, "/repo", baseline({ vcs: "git", from }));
+	assert.ok("error" in result);
+	assert.match(result.error, /untracked-file listing failed/);
+});

@@ -590,11 +590,20 @@ test("a dirty git review records the uncommitted work and --since-last repeats i
 	assert.equal(first.recorded[0]?.dirty, true);
 
 	const second = fake({
-		vcs: gitTable(),
+		vcs: {
+			...gitTable(),
+			// Without this stub the anchored revision fails to resolve and the
+			// test exercises the anchor-gone fallback instead of the delta.
+			[`git rev-parse --verify --quiet ${GIT_HEAD}^{commit}`]: { code: 0, stdout: `${GIT_HEAD}\n`, stderr: "" },
+			[`git log --oneline --no-decorate ${GIT_HEAD}..HEAD`]: { code: 0, stdout: "abc1234 since\n", stderr: "" },
+			[`git diff --no-ext-diff --find-renames ${GIT_HEAD}`]: { code: 0, stdout: "diff --git a/y b/y\n", stderr: "" },
+			[`git diff --no-ext-diff --stat ${GIT_HEAD}`]: { code: 0, stdout: " y | 1 +\n", stderr: "" },
+		},
 		reviewed: { reviewed: GIT_HEAD, baseline: "`HEAD` (uncommitted changes only)", dirty: true },
 	});
 	await runReview(second.host, "--since-last");
 	assert.equal(second.reviewerCalls.length, 1, "repeating work is safe; refusing is not");
+	assert.match(second.injected[0] ?? "", /Baseline: the last review \(111111111111\)/);
 	const warning = second.notified.find((entry) => entry.level === "warning");
 	assert.match(warning?.message ?? "", /included uncommitted changes/);
 	assert.match(warning?.message ?? "", /111111111111/, "names the revision the last review printed");

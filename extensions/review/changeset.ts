@@ -244,10 +244,18 @@ export async function collectChangeset(run: Run, root: string, baseline: Baselin
 	const diff = diffResult.stdout;
 	const stat = statResult.stdout;
 
-	const untracked = jj
-		? []
-		: ((await text(run, "git", ["ls-files", "--others", "--exclude-standard"], root))?.split("\n").filter(Boolean) ??
-			[]);
+	// Untracked code is part of the change set, so a failed listing is an error:
+	// silently reviewing without it would report a complete review of a set that
+	// is missing files nobody read.
+	let untracked: string[] = [];
+	if (!jj) {
+		const listed = await run("git", ["ls-files", "--others", "--exclude-standard"], root);
+		// Empty output is a clean tree, not a failure; only a non-zero exit is.
+		if (listed.code !== 0) {
+			return { error: "the untracked-file listing failed; the change set would be incomplete" };
+		}
+		untracked = listed.stdout.split("\n").filter(Boolean);
+	}
 
 	// `git diff <from>` compares the baseline with the working tree, so the
 	// reviewed text can include work no commit names. Record whether it did:

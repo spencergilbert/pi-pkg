@@ -316,25 +316,27 @@ export async function runReview(host: ReviewHost, argsText: string): Promise<voi
 				host.notify("review: no earlier review in this session; run /review once first", "warning");
 				return;
 			}
-			if (last.dirty) {
-				// The anchor names a commit, but that review included the working
-				// tree, so the delta re-reads that work. Repeating effort is the
-				// safe direction — skipping is not — and refusing here would be
-				// permanent, since committing does not rewrite the record.
-				host.notify(
-					`review: the last review (${shortRevision(last.reviewed)}) included uncommitted changes; this delta reads them again alongside anything committed since`,
-					"warning",
-				);
-			}
 			const anchored = await resolveBaseline(run, root, vcs, last.reviewed);
 			if ("error" in anchored) {
 				// Dangling after a rewrite or gc: a wider review beats no review.
+				// No dirty warning here: the anchor was not used, so there is no
+				// repeated work to explain and two warnings would contradict.
 				host.notify(
 					`review: the last reviewed revision (${last.reviewed}) is gone; reviewing since the trunk fork point instead`,
 					"warning",
 				);
 				resolved = await resolveBaseline(run, root, vcs, undefined);
 			} else {
+				if (last.dirty) {
+					// The anchor names a commit, but that review included the working
+					// tree, so the delta re-reads that work. Repeating effort is the
+					// safe direction — skipping is not — and refusing here would be
+					// permanent, since committing does not rewrite the record.
+					host.notify(
+						`review: the last review (${shortRevision(last.reviewed)}) included uncommitted changes; this delta reads them again alongside anything committed since`,
+						"warning",
+					);
+				}
 				resolved = { baseline: { ...anchored.baseline, origin: "review" } };
 			}
 		} else {
