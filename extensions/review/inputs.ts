@@ -33,6 +33,8 @@ export type ThinkingLevelArg = (typeof THINKING_LEVELS)[number];
 export interface ReviewArgs {
 	/** Explicit baseline revision, if one was given. */
 	ref?: string;
+	/** Resolve the baseline from the last completed review in this session. */
+	sinceLast: boolean;
 	/** `--for` value before file resolution: spec text or a path. */
 	forSpec?: string;
 	model?: string;
@@ -76,7 +78,7 @@ export function tokenize(input: string): string[] {
 
 export function parseReviewArgs(input: string): ReviewArgs {
 	const tokens = tokenize(input);
-	const args: ReviewArgs = { showSpec: false, quiet: false };
+	const args: ReviewArgs = { showSpec: false, quiet: false, sinceLast: false };
 	const positionals: string[] = [];
 
 	for (let index = 0; index < tokens.length; index += 1) {
@@ -87,6 +89,10 @@ export function parseReviewArgs(input: string): ReviewArgs {
 		}
 		if (token === "--quiet") {
 			args.quiet = true;
+			continue;
+		}
+		if (token === "--since-last") {
+			args.sinceLast = true;
 			continue;
 		}
 		if (token === "--for" || token === "--model" || token === "--thinking") {
@@ -110,6 +116,9 @@ export function parseReviewArgs(input: string): ReviewArgs {
 		positionals.push(token);
 	}
 
+	if (args.sinceLast && positionals.length > 0) {
+		return { ...args, error: "--since-last and a revision are two baselines; pick one" };
+	}
 	if (positionals.length > 1) return { ...args, error: "review takes one revision" };
 	const ref = positionals[0];
 	if (ref !== undefined) args.ref = ref;

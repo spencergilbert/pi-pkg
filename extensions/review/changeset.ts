@@ -48,7 +48,7 @@ export interface Baseline {
 	from: string;
 	/** What the user typed, when the baseline came from an argument. */
 	ref?: string;
-	origin: "explicit" | "trunk" | "parent" | "head";
+	origin: "explicit" | "review" | "trunk" | "parent" | "head";
 }
 
 export type BaselineResolution = { baseline: Baseline } | { error: string };
@@ -162,6 +162,8 @@ const short = shortRevision;
 /** Human label for the baseline, used in the prompt and the notification. */
 export function baselineLabel(baseline: Baseline): string {
 	switch (baseline.origin) {
+		case "review":
+			return `the last review (${short(baseline.from)})`;
 		case "explicit":
 			return baseline.ref && baseline.ref !== baseline.from
 				? `\`${baseline.ref}\` (${short(baseline.from)})`

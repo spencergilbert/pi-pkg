@@ -39,6 +39,7 @@ interface FakeOptions {
 	reviewer?: (argv: string[]) => FakeReviewer;
 	messages?: string[];
 	loop?: unknown;
+	reviewed?: { reviewed: string; baseline: string };
 	explicitFile?: string;
 	idle?: boolean;
 	model?: string;
@@ -55,6 +56,7 @@ function fake(options: FakeOptions = {}) {
 	const removed: string[] = [];
 	const statuses: (((now: number) => string) | undefined)[] = [];
 	const usage: string[] = [];
+	const recorded: { reviewed: string; baseline: string }[] = [];
 
 	const host: ReviewHost = {
 		cwd: "/repo",
@@ -68,6 +70,9 @@ function fake(options: FakeOptions = {}) {
 			})),
 			...(options.loop
 				? [{ type: "custom", customType: "loop", data: { action: "set", loop: options.loop } }]
+				: []),
+			...(options.reviewed
+				? [{ type: "custom", customType: "review-state", data: { action: "reviewed", ...options.reviewed } }]
 				: []),
 		],
 		signal: undefined,
@@ -97,6 +102,9 @@ function fake(options: FakeOptions = {}) {
 		appendUsage: async (_directory, line) => {
 			usage.push(line);
 		},
+		recordReview: (reviewed, baseline) => {
+			recorded.push({ reviewed, baseline });
+		},
 		run: async (command, args) => {
 			const key = `${command} ${args.join(" ")}`;
 			const hit = (options.vcs ?? jjTable())[key];
@@ -120,7 +128,7 @@ function fake(options: FakeOptions = {}) {
 		readTextFile: async () => options.explicitFile ?? null,
 	};
 
-	return { host, reviewerCalls, injected, injectedOpts, notified, patches, removed, sessions, statuses, usage };
+	return { host, reviewerCalls, injected, injectedOpts, notified, patches, removed, sessions, statuses, usage, recorded };
 }
 
 test("a review spawns the read-only reviewer and injects its findings", async () => {
@@ -244,12 +252,12 @@ test("bad arguments and an empty change set are refused, not spawned", async () 
 
 test("--model overrides the session model", () => {
 	const host = { cwd: "/repo", model: "session/model", thinking: "low" } as ReviewHost;
-	const argv = reviewerArgv({ showSpec: false, quiet: false, model: "other/reviewer" }, host, "/state/review", "prompt");
+	const argv = reviewerArgv({ showSpec: false, quiet: false, sinceLast: false, model: "other/reviewer" }, host, "/state/review", "prompt");
 	assert.equal(argv[argv.indexOf("--model") + 1], "other/reviewer");
 });
 
 test("reviewerArgv omits --model when the session has none", () => {
-	const argv = reviewerArgv({ showSpec: false, quiet: false }, { cwd: "/repo", thinking: "low" } as ReviewHost, "/state/review", "prompt");
+	const argv = reviewerArgv({ showSpec: false, quiet: false, sinceLast: false }, { cwd: "/repo", thinking: "low" } as ReviewHost, "/state/review", "prompt");
 	assert.deepEqual(argv, [
 		"--mode",
 		"json",
@@ -452,4 +460,54 @@ test("a self-aborted reviewer with no findings did not complete", async () => {
 	await runReview(host, "");
 	assert.match(injected[0] ?? "", /\*\*The review did not complete\*\* — the reviewer stopped before finishing\./);
 	assert.match(injected[0] ?? "", /Reviewer session: `/);
+});
+
+const LAST = "fedcba9876543210fedcba9876543210fedcba98";
+
+function sinceLastTable(): Record<string, ExecLike> {
+	return jjTable({
+		[`jj log -r ${LAST} -n 1 --no-graph -T commit_id`]: { code: 0, stdout: `${LAST}\n`, stderr: "" },
+		[`jj diff --from ${LAST} --git`]: { code: 0, stdout: "diff --git a/y b/y\n", stderr: "" },
+		[`jj diff --from ${LAST} --stat`]: { code: 0, stdout: " y | 1 +\n", stderr: "" },
+		[`jj log -r (${LAST}..@) ~ root() --no-graph -T ${TEMPLATE}`]: {
+			code: 0,
+			stdout: "def5678 since the last review\n",
+			stderr: "",
+		},
+	});
+}
+
+test("--since-last reviews the delta since the last completed review", async () => {
+	const { host, reviewerCalls, injected, recorded } = fake({
+		vcs: sinceLastTable(),
+		reviewed: { reviewed: LAST, baseline: "the fork point" },
+	});
+	await runReview(host, "--since-last");
+
+	assert.equal(recorded.length, 1);
+	assert.equal(recorded[0]?.reviewed, SHA, "the next anchor is what was just reviewed");
+	assert.match(injected[0] ?? "", /Baseline: the last review \(fedcba987654\)/);
+	assert.match(reviewerCalls[0]?.[reviewerCalls[0].length - 1] ?? "", /since the last review/);
+});
+
+test("--since-last without an earlier review refuses instead of guessing", async () => {
+	const { host, reviewerCalls, notified } = fake();
+	await runReview(host, "--since-last");
+	assert.equal(reviewerCalls.length, 0);
+	assert.ok(notified.some((entry) => entry.level === "warning" && entry.message.includes("no earlier review")));
+});
+
+test("--since-last falls back to the trunk fork point when the anchor is gone", async () => {
+	const { host, reviewerCalls, notified, injected, recorded } = fake({
+		vcs: jjTable({
+			[`jj log -r ${LAST} -n 1 --no-graph -T commit_id`]: { code: 1, stdout: "", stderr: "no such revision" },
+		}),
+		reviewed: { reviewed: LAST, baseline: "the fork point" },
+	});
+	await runReview(host, "--since-last");
+
+	assert.ok(notified.some((entry) => entry.message.includes("is gone; reviewing since the trunk fork point")));
+	assert.equal(reviewerCalls.length, 1);
+	assert.match(injected[0] ?? "", /Baseline: the fork point with/);
+	assert.equal(recorded[0]?.baseline.startsWith("the fork point"), true);
 });

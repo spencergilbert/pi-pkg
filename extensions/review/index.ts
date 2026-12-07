@@ -18,6 +18,7 @@
  *   /review --for <path>        pin the spec to a file
  *   /review --model <spec>      review with another model
  *   /review --thinking <level>  override the session's thinking level
+ *   /review --since-last        review the delta since the last completed review
  *   /review --show-spec         print the spec and provenance, spawn nothing
  *   /review --quiet             report the findings without starting a turn
  *
@@ -58,7 +59,7 @@ import { dirname, join } from "node:path";
 
 import type { ExtensionAPI, ExtensionContext } from "@earendil-works/pi-coding-agent";
 
-import { runReview, type ReviewHost, type SpawnedReviewer } from "./run.ts";
+import { REVIEW_ENTRY_TYPE, runReview, type ReviewHost, type SpawnedReviewer } from "./run.ts";
 import { parseRecord, splitRecords, type ReviewRecord } from "./stream.ts";
 import { createReviewModal, type ModalResult, type ReviewModal } from "./modal.ts";
 import { ensureSessionDir, listSessions } from "./sessions.ts";
@@ -193,6 +194,9 @@ function host(pi: ExtensionAPI, ctx: ExtensionContext, view: ReviewView): Review
 		signal: view.signal,
 		spawn: (command, args, options) => spawnReviewer(command, args, options),
 		status: view.status,
+		recordReview: (reviewed, baseline) => {
+			pi.appendEntry(REVIEW_ENTRY_TYPE, { action: "reviewed", reviewed, baseline, at: Date.now() });
+		},
 		appendUsage: async (directory, line) => {
 			await mkdir(directory, { recursive: true });
 			await appendFile(join(directory, "usage.jsonl"), line, "utf8");

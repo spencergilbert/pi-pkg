@@ -36,6 +36,7 @@ import {
 	isEmpty,
 	repoRoot,
 	resolveBaseline,
+	type BaselineResolution,
 	type Changeset,
 	type Run,
 } from "./changeset.ts";
@@ -56,6 +57,30 @@ const REVIEWER_TOOLS = "read,grep,find,ls";
 const VCS_TIMEOUT_MS = 30_000;
 const REVIEW_TIMEOUT_MS = 20 * 60_000;
 const MAX_STDERR_LINES = 20;
+/** Session entry recording the revision a completed review covered. */
+export const REVIEW_ENTRY_TYPE = "review-state";
+
+export interface ReviewedAnchor {
+	reviewed: string;
+	baseline: string;
+}
+
+/** Newest completed review on the branch, newest first. */
+export function lastReviewed(entries: readonly EntryLike[]): ReviewedAnchor | undefined {
+	for (let index = entries.length - 1; index >= 0; index -= 1) {
+		const entry = entries[index];
+		if (entry?.type !== "custom" || entry.customType !== REVIEW_ENTRY_TYPE) continue;
+		const data = entry.data;
+		if (data === null || typeof data !== "object") continue;
+		const record = data as Record<string, unknown>;
+		if (record.action !== "reviewed" || typeof record.reviewed !== "string") continue;
+		return {
+			reviewed: record.reviewed,
+			baseline: typeof record.baseline === "string" ? record.baseline : "unknown",
+		};
+	}
+	return undefined;
+}
 
 export interface ExecLike {
 	code: number;
@@ -99,6 +124,8 @@ export interface ReviewHost {
 	status(paint: ((now: number) => string) | undefined): void;
 	/** Append one JSONL record to `<directory>/usage.jsonl`. */
 	appendUsage(directory: string, line: string): Promise<void>;
+	/** Record the revision a completed review covered, for `--since-last`. */
+	recordReview(reviewed: string, baseline: string): void;
 	notify(message: string, level: "info" | "warning" | "error"): void;
 	/** One `review` message in the transcript. */
 	inject(content: string, options?: { triggerTurn?: boolean }): void;
@@ -234,6 +261,7 @@ export async function runReview(host: ReviewHost, argsText: string): Promise<voi
 	let attempted = false;
 	let sessions: string | undefined;
 	let baseline = "unknown";
+	let record: string | undefined;
 
 	host.status((now) => (phase ? `review: ${phase}…` : statusLine(progress, now - started)));
 
@@ -259,7 +287,27 @@ export async function runReview(host: ReviewHost, argsText: string): Promise<voi
 		if (cancelled()) return;
 
 		phase = "collecting the change set";
-		const resolved = await resolveBaseline(run, root, vcs, args.ref);
+		let resolved: BaselineResolution;
+		if (args.sinceLast) {
+			const last = lastReviewed(host.branch());
+			if (!last) {
+				host.notify("review: no earlier review in this session; run /review once first", "warning");
+				return;
+			}
+			const anchored = await resolveBaseline(run, root, vcs, last.reviewed);
+			if ("error" in anchored) {
+				// Dangling after a rewrite or gc: a wider review beats no review.
+				host.notify(
+					`review: the last reviewed revision (${last.reviewed}) is gone; reviewing since the trunk fork point instead`,
+					"warning",
+				);
+				resolved = await resolveBaseline(run, root, vcs, undefined);
+			} else {
+				resolved = { baseline: { ...anchored.baseline, origin: "review" } };
+			}
+		} else {
+			resolved = await resolveBaseline(run, root, vcs, args.ref);
+		}
 		if ("error" in resolved) {
 			host.notify(`review: ${resolved.error}`, "error");
 			return;
@@ -372,6 +420,9 @@ export async function runReview(host: ReviewHost, argsText: string): Promise<voi
 		if (findings) {
 			const trigger = !args.quiet;
 			outcome = "ok";
+			// The next `--since-last` starts where this review ended; an empty
+			// delta never records, or the anchor would move unread.
+			if (changeset.head) record = changeset.head;
 			host.inject(
 				findingsMessage(spec, changeset, `${findings}${earlyNote(exit, progress)}${where}${trigger ? TRIAGE : ""}`),
 				{ triggerTurn: trigger },
@@ -397,6 +448,7 @@ export async function runReview(host: ReviewHost, argsText: string): Promise<voi
 		clearTimeout(timer);
 		host.signal?.removeEventListener("abort", forwardAbort);
 		host.status(undefined);
+		if (record) host.recordReview(record, baseline);
 		// One line per review, cancels included: this is the thinking-level ledger.
 		// Validation failures (no repository, nothing changed) are not reviews.
 		try {

@@ -21,30 +21,31 @@ test("tokenize keeps quoted runs together", () => {
 });
 
 test("no arguments means the default baseline", () => {
-	assert.deepEqual(parseReviewArgs(""), { showSpec: false, quiet: false });
-	assert.deepEqual(parseReviewArgs("   "), { showSpec: false, quiet: false });
+	assert.deepEqual(parseReviewArgs(""), { showSpec: false, quiet: false, sinceLast: false });
+	assert.deepEqual(parseReviewArgs("   "), { showSpec: false, quiet: false, sinceLast: false });
 });
 
 test("a positional revision becomes the baseline", () => {
-	assert.deepEqual(parseReviewArgs("main"), { showSpec: false, quiet: false, ref: "main" });
-	assert.deepEqual(parseReviewArgs("4d78845e --show-spec"), { showSpec: true, quiet: false, ref: "4d78845e" });
+	assert.deepEqual(parseReviewArgs("main"), { showSpec: false, quiet: false, sinceLast: false, ref: "main" });
+	assert.deepEqual(parseReviewArgs("4d78845e --show-spec"), { showSpec: true, quiet: false, sinceLast: false, ref: "4d78845e" });
 });
 
 test("--for takes text or a path, and refuses an empty value", () => {
-	assert.deepEqual(parseReviewArgs('--for "keep exit codes"'), { showSpec: false, quiet: false, forSpec: "keep exit codes" });
-	assert.deepEqual(parseReviewArgs("--for ticket.md"), { showSpec: false, quiet: false, forSpec: "ticket.md" });
+	assert.deepEqual(parseReviewArgs('--for "keep exit codes"'), { showSpec: false, quiet: false, sinceLast: false, forSpec: "keep exit codes" });
+	assert.deepEqual(parseReviewArgs("--for ticket.md"), { showSpec: false, quiet: false, sinceLast: false, forSpec: "ticket.md" });
 	const empty = parseReviewArgs('--for ""');
 	assert.equal(empty.error, "--for needs a non-empty value");
 });
 
 test("--quiet suppresses the follow-up turn", () => {
-	assert.deepEqual(parseReviewArgs("--quiet main"), { showSpec: false, quiet: true, ref: "main" });
+	assert.deepEqual(parseReviewArgs("--quiet main"), { showSpec: false, quiet: true, sinceLast: false, ref: "main" });
 });
 
 test("--model and --thinking are parsed and validated", () => {
 	assert.deepEqual(parseReviewArgs("--model anthropic/claude --thinking high"), {
 		showSpec: false,
 		quiet: false,
+		sinceLast: false,
 		model: "anthropic/claude",
 		thinking: "high",
 	});
@@ -128,4 +129,10 @@ test("a malformed loop entry does not take the review down with it", () => {
 	const branch = entries({ type: "custom", customType: "loop", data: { action: "set", loop: "not an object" } });
 	assert.equal(loopContractFrom(branch), null);
 	assert.deepEqual(specSources(branch), { messages: [], loop: null });
+});
+
+test("--since-last is a baseline on its own", () => {
+	assert.deepEqual(parseReviewArgs("--since-last"), { showSpec: false, quiet: false, sinceLast: true });
+	assert.match(parseReviewArgs("--since-last main").error ?? "", /two baselines/);
+	assert.deepEqual(parseReviewArgs("--since-last --quiet"), { showSpec: false, quiet: true, sinceLast: true });
 });
