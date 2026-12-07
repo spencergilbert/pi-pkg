@@ -73,7 +73,10 @@ export interface HarnessOptions {
 	/** Answer for `ui.confirm`, or a function called per prompt. */
 	confirm?: boolean | ((title: string, body: string) => boolean);
 	/** Value returned by `ui.editor`; a function is called per invocation. */
-	editor?: string | undefined | ((title: string, text: string) => string | undefined);
+	editor?:
+		| string
+		| undefined
+		| ((title: string, text: string) => string | undefined | Promise<string | undefined>);
 	/** Choice returned by `ui.select`; a function is called per invocation. */
 	select?: string | undefined | ((title: string, options: string[]) => string | undefined);
 	/** Working directory; a fresh temporary one by default. */

@@ -238,16 +238,33 @@ test("a loop that is not running exposes no prompt section", () => {
 	}
 });
 
-test("check results merge onto the live criteria, so an edit wins", () => {
+test("check results merge onto unchanged live criteria only", () => {
 	const loop = activeLoop();
 	const first = loop.criteria[0]!;
-	const live = [{ ...first, text: "the edited text" }];
 	const checked = [{ ...first, met: true, lastCheck: { at: 1, exitCode: 0 } }];
-	const merged = applyCheckResults(live, checked);
-	assert.equal(merged[0]?.text, "the edited text");
+
+	// The definition is unchanged, so the result describes this criterion.
+	const merged = applyCheckResults([first], checked);
 	assert.equal(merged[0]?.met, true);
 	assert.deepEqual(merged[0]?.lastCheck, { at: 1, exitCode: 0 });
+
+	// An edit keeps the id but changes the command: the result belongs to a
+	// check that never ran, so it must not make the criterion ready.
+	const live = [{ ...first, text: "the edited text", check: "npm run lint" }];
+	const replaced = applyCheckResults(live, checked);
+	assert.equal(replaced[0]?.text, "the edited text");
+	assert.equal(replaced[0]?.check, "npm run lint");
+	assert.equal(replaced[0]?.met, false);
+	assert.equal(replaced[0]?.lastCheck, undefined);
+
+	// Even a live criterion that still carries the old result is cleared.
+	const stale = [{ ...live[0]!, met: true, lastCheck: { at: 0, exitCode: 0 } }];
+	assert.equal(applyCheckResults(stale, checked)[0]?.met, false);
+	assert.equal(applyCheckResults(stale, checked)[0]?.lastCheck, undefined);
+
 	// A criterion the edit removed is not resurrected by the report.
 	const added = [...live, { ...first, id: "extra" }];
-	assert.equal(applyCheckResults(added, checked).length, 2);
+	const result = applyCheckResults(added, checked);
+	assert.equal(result.length, 2);
+	assert.equal(result[1]?.met, false);
 });

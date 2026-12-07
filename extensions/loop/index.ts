@@ -602,22 +602,30 @@ let runningChecks: AbortController | null = null;
 			ctx.ui.notify("Loop edit cancelled", "info");
 			return;
 		}
+		// The editor is modal but the session is not frozen: a settle or a
+		// report_loop can commit a delta while it is open. Re-read instead of
+		// writing the pre-dialog snapshot back, which would revert that delta.
+		const live = loop;
+		if (!live || live.id !== current.id) {
+			showMessage("The loop changed while the editor was open; the edit was not applied.");
+			return;
+		}
 		let parsed: { name: string; request: string; criteria: LoopCriterion[] };
 		try {
-			parsed = parseEditProjection(edited, current);
+			parsed = parseEditProjection(edited, live);
 		} catch (error) {
 			showMessage(`Invalid loop edit: ${error instanceof Error ? error.message : String(error)}`);
 			return;
 		}
 		loop = {
-			...current,
+			...live,
 			name: parsed.name,
 			request: parsed.request,
 			criteria: parsed.criteria,
 			// A changed contract is an unapproved one: keeping ready_for_review
 			// would let `/loop approve` accept checks that never ran against the
 			// edited criteria. Demoting straight to active would do the same.
-			status: current.status === "ready_for_review" ? "draft" : current.status === "draft" ? "active" : current.status,
+			status: live.status === "ready_for_review" ? "draft" : live.status === "draft" ? "active" : live.status,
 			updatedAt: Date.now(),
 		};
 		appendEntry("set", { loopId: loop.id, loop });

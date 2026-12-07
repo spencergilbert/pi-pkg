@@ -210,7 +210,14 @@ export function applyCheckResults(live: LoopCriterion[], checked: LoopCriterion[
 	const byId = new Map(checked.map((criterion) => [criterion.id, criterion]));
 	return live.map((criterion) => {
 		const result = byId.get(criterion.id);
-		return result === undefined ? criterion : { ...criterion, met: result.met, lastCheck: result.lastCheck };
+		if (result === undefined) return criterion;
+		// An edit keeps the id but resets the result, so the definition has to
+		// match for the result to describe this criterion. Inheriting it would
+		// let an edited command reach ready_for_review on a check that never ran.
+		if (result.kind !== criterion.kind || result.text !== criterion.text || result.check !== criterion.check) {
+			return { ...criterion, met: false, lastCheck: undefined };
+		}
+		return { ...criterion, met: result.met, lastCheck: result.lastCheck };
 	});
 }
 

@@ -215,6 +215,34 @@ test("fingerprintTree ignores the loop's own runtime state", async () => {
 	assert.equal(await fingerprintTree(dir), before);
 });
 
+test("a failed git status yields no fingerprint", async (t) => {
+	const dir = tempDir(true);
+	writeFileSync(join(dir, "a.txt"), "one\n", "utf8");
+	assert.ok(await fingerprintTree(dir), "the tree fingerprints while git works");
+
+	// Shadow `git` so every probe works except `status`. Without the status the
+	// untracked paths are unknown, and an empty status would fingerprint a
+	// changed tree as the previous one, reusing results that no longer hold.
+	const bin = mkdtempSync(join(tmpdir(), "pi-loop-git-"));
+	temporary.push(bin);
+	const real = execFileSync("sh", ["-c", "command -v git"], { encoding: "utf8" }).trim();
+	writeFileSync(
+		join(bin, "git"),
+		`#!/bin/sh\nif [ "$1" = "status" ]; then echo "index is locked" >&2; exit 128; fi\nexec ${real} "$@"\n`,
+		{ mode: 0o755 },
+	);
+	const saved = process.env.PATH;
+	process.env.PATH = `${bin}:${saved}`;
+	t.after(() => {
+		process.env.PATH = saved;
+	});
+	// Only the status is broken; every other probe still answers.
+	assert.throws(() => execFileSync("git", ["status"], { cwd: dir, stdio: "ignore" }));
+	assert.match(execFileSync("git", ["rev-parse", "--show-toplevel"], { cwd: dir, encoding: "utf8" }), /pi-loop-checks-/);
+
+	assert.equal(await fingerprintTree(dir), null);
+});
+
 test("formatCheckLog carries the command, outcome, and full output", () => {
 	const log = formatCheckLog(criterion(), {
 		exitCode: 1,

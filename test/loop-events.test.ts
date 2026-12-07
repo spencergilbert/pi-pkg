@@ -264,3 +264,86 @@ test("editing a ready-for-review contract demotes it to draft", (t) => {
 		assert.equal((await h.snapshot()).status, "draft");
 	})();
 });
+
+test("an edit does not revert a delta committed while the dialog was open", (t) => {
+	let duringDialog: (() => Promise<void>) | undefined;
+	const h = harness({
+		hasUI: true,
+		editor: async (_title, text) => {
+			await duringDialog?.();
+			const state = JSON.parse(text);
+			state.request = "an edited request";
+			return JSON.stringify(state);
+		},
+	});
+	t.after(h.cleanup);
+
+	return (async () => {
+		await h.command('fix it --check "true"');
+		await h.startRun();
+		// report_loop lands while the modal editor owns the session.
+		duringDialog = async () => {
+			await h.call("report_loop", { summary: "mid-dialog progress", files: ["a.ts"], done: true });
+		};
+
+		await h.command("edit");
+		const edited = await h.snapshot();
+		assert.equal(edited.request, "an edited request", "the edit itself lands");
+		assert.equal(edited.progress.summary, "mid-dialog progress", "the delta committed mid-dialog survives");
+		assert.deepEqual(edited.progress.files, ["a.ts"]);
+		assert.equal(edited.progress.doneClaim, true);
+	})();
+});
+
+test("an edit after the loop reached review mid-dialog starts from the live state", (t) => {
+	let duringDialog: (() => Promise<void>) | undefined;
+	const h = harness({
+		hasUI: true,
+		editor: async (_title, text) => {
+			await duringDialog?.();
+			return text;
+		},
+	});
+	t.after(h.cleanup);
+
+	return (async () => {
+		await h.command('fix it --check "true"');
+		await h.startRun();
+		duringDialog = async () => {
+			await h.settle();
+		};
+
+		await h.command("edit");
+		const edited = await h.snapshot();
+		// The settle moved the loop to ready_for_review while the dialog was
+		// open; the edit demotes it to draft, but must not revert it to active.
+		assert.equal(edited.status, "draft");
+		assert.equal(edited.turn, 1);
+	})();
+});
+
+test("an edit is refused when the loop was cleared while the dialog was open", (t) => {
+	let duringDialog: (() => Promise<void>) | undefined;
+	const h = harness({
+		hasUI: true,
+		editor: async (_title, text) => {
+			await duringDialog?.();
+			return text;
+		},
+	});
+	t.after(h.cleanup);
+
+	return (async () => {
+		await h.command('fix it --check "true"');
+		duringDialog = async () => {
+			await h.command("clear");
+		};
+
+		await h.command("edit");
+		assert.equal(await h.snapshot(), null, "the cleared loop is not resurrected");
+		assert.match(
+			h.messages.at(-1)?.message.content ?? "",
+			/changed while the editor was open; the edit was not applied/,
+		);
+	})();
+});

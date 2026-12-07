@@ -331,9 +331,12 @@ export async function fingerprintTree(cwd: string): Promise<string | null> {
 	const root = (await gitOutput(cwd, ["rev-parse", "--show-toplevel"]))?.trim();
 	if (!root) return null;
 	const head = (await gitOutput(root, ["rev-parse", "--verify", "--quiet", "HEAD"]))?.trim() ?? "";
-	const status = omitRuntimePaths(
-		(await gitOutput(root, ["status", "--porcelain=v1", "-z", "--untracked-files=all"])) ?? "",
-	);
+	const statusOutput = await gitOutput(root, ["status", "--porcelain=v1", "-z", "--untracked-files=all"]);
+	// `null` means the probe failed, not a clean tree: an empty status would drop
+	// the untracked paths from the fingerprint, and a changed tree would then
+	// reuse the previous settle's results.
+	if (statusOutput === null) return null;
+	const status = omitRuntimePaths(statusOutput);
 	const tracked = await trackedChanges(root, head);
 	if (tracked === null) return null;
 
