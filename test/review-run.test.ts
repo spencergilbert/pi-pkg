@@ -327,7 +327,30 @@ test("a truncated response is marked partial even when the exit code is zero", a
 	assert.doesNotMatch(injected[0] ?? "", /exited/);
 });
 
-test("cancelling the review reports it and injects no partial findings", async () => {
+test("cancelling during the change set stops before the reviewer starts", async () => {
+	const controller = new AbortController();
+	const { host, injected, reviewerCalls, usage } = fake({
+		vcs: jjTable({
+			[`jj diff --from ${SHA} --git`]: {
+				get code() {
+					// Esc lands while the diff is being collected.
+					controller.abort();
+					return 0;
+				},
+				stdout: "diff --git a/x b/x\n",
+				stderr: "",
+			},
+		}),
+	});
+	host.signal = controller.signal;
+	await runReview(host, "");
+
+	assert.equal(reviewerCalls.length, 0, "nothing was spawned");
+	assert.match(injected[0] ?? "", /\*\*The review was cancelled\*\* — the reviewer was never started\./);
+	assert.equal(JSON.parse(usage[0] ?? "{}").outcome, "aborted");
+});
+
+test("cancelling after the reviewer starts injects no partial findings", async () => {
 	const controller = new AbortController();
 	const { host, injected, usage } = fake({
 		reviewer: () => ({
@@ -342,7 +365,20 @@ test("cancelling the review reports it and injects no partial findings", async (
 		}),
 	});
 	host.signal = controller.signal;
-	controller.abort();
+	// Abort while the reviewer is running, not before it starts.
+	const original = host.spawn;
+	host.spawn = (command, args, options) => {
+		const spawned = original(command, args, options);
+		return {
+			...spawned,
+			records: (async function* () {
+				for await (const record of spawned.records) {
+					controller.abort();
+					yield record;
+				}
+			})(),
+		};
+	};
 	await runReview(host, "");
 
 	assert.match(injected[0] ?? "", /\*\*The review was cancelled\*\* — no findings were recorded\./);

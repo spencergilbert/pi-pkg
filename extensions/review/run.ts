@@ -17,8 +17,14 @@
  * - **The event stream is the record.** The reviewer runs in `--mode json`, so
  *   the findings are the last assistant `message_end`, not stdout, and
  *   `stopReason` — not only the exit code — decides whether they are partial.
- *   The stream also carries progress, so a long review is visibly alive and
- *   Esc can cancel it; the timeout stays as the backstop for nobody watching.
+ *   An errored message clears earlier narration: text emitted before a provider
+ *   fails is not findings. The stream also carries progress, so a long review is
+ *   visibly alive and Esc can cancel it; the timeout stays as the backstop for
+ *   nobody watching.
+ * - **The probes are instrumented too.** Resolving a baseline and collecting a
+ *   large diff can take seconds, so the display shows a phase line and every
+ *   probe is followed by a cancel check: an Esc there declines to spawn rather
+ *   than leaving a reviewer running with nobody watching for it.
  * - **No review state.** Nothing is written except the findings message and,
  *   for a large change set, a patch file in the temp directory.
  */
@@ -204,46 +210,9 @@ export async function runReview(host: ReviewHost, argsText: string): Promise<voi
 	}
 
 	const run = vcsRun(host);
-	const vcs = await detectVcs(run, host.cwd);
-	if (!vcs) {
-		host.notify("review: not a jj or git repository", "error");
-		return;
-	}
-	const root = await repoRoot(run, host.cwd, vcs);
-	if (!root) {
-		host.notify("review: could not resolve the repository root", "error");
-		return;
-	}
-	const resolved = await resolveBaseline(run, root, vcs, args.ref);
-	if ("error" in resolved) {
-		host.notify(`review: ${resolved.error}`, "error");
-		return;
-	}
-	const collected = await collectChangeset(run, root, resolved.baseline);
-	if ("error" in collected) {
-		host.notify(`review: ${collected.error}`, "error");
-		return;
-	}
-	const changeset = collected.changeset;
-	if (isEmpty(changeset)) {
-		host.notify(`review: nothing changed since ${baselineLabel(resolved.baseline)}`, "warning");
-		return;
-	}
-
-	const sources = specSources(host.branch());
-	const explicit = args.forSpec === undefined ? undefined : await resolveForSpec(args.forSpec, host.readTextFile);
-	const spec = assembleSpec({ explicit, loop: sources.loop, messages: sources.messages });
-
-	if (args.showSpec) {
-		host.inject(`**Review spec** — ${provenanceLine({ spec, changeset })}\n\n${renderSpec(spec)}`);
-		return;
-	}
-
-	const { prompt, patchPath } = await fitPrompt(host, args, spec, changeset);
-	const sessions = await host.sessionDir();
-	const before = await host.listSessions(sessions);
-
-	host.notify(`review: reading ${baselineLabel(resolved.baseline)}`, "info");
+	// Instrumented before the first probe: resolving a baseline on a large range
+	// is real work, and a spinner with no escape was the silence that started
+	// this. The timeout covers the probes too, not only the child.
 	const started = Date.now();
 	const controller = new AbortController();
 	let timedOut = false;
@@ -253,14 +222,82 @@ export async function runReview(host: ReviewHost, argsText: string): Promise<voi
 	}, REVIEW_TIMEOUT_MS);
 	const forwardAbort = () => controller.abort();
 	host.signal?.addEventListener("abort", forwardAbort, { once: true });
+	// A signal that is already aborted never fires its listener.
+	if (host.signal?.aborted) controller.abort();
 
+	/** Before the reviewer exists there is no progress, only a phase. */
+	let phase: string | undefined = "resolving the baseline";
 	let progress = initialProgress();
 	let exit: ExitStatus = { code: null, signal: null, stderr: "" };
 	let session: string | undefined;
 	let outcome: ReviewUsageEntry["outcome"] = "failed";
+	let attempted = false;
+	let sessions: string | undefined;
+	let baseline = "unknown";
 
-	host.status((now) => statusLine(progress, now - started));
+	host.status((now) => (phase ? `review: ${phase}…` : statusLine(progress, now - started)));
+
+	// Every probe is a place Esc can land, so each one is followed by a check.
+	const cancelled = (): boolean => {
+		if (!controller.signal.aborted) return false;
+		outcome = "aborted";
+		host.inject("**The review was cancelled** — the reviewer was never started.");
+		return true;
+	};
+
 	try {
+		const vcs = await detectVcs(run, host.cwd);
+		if (!vcs) {
+			host.notify("review: not a jj or git repository", "error");
+			return;
+		}
+		const root = await repoRoot(run, host.cwd, vcs);
+		if (!root) {
+			host.notify("review: could not resolve the repository root", "error");
+			return;
+		}
+		if (cancelled()) return;
+
+		phase = "collecting the change set";
+		const resolved = await resolveBaseline(run, root, vcs, args.ref);
+		if ("error" in resolved) {
+			host.notify(`review: ${resolved.error}`, "error");
+			return;
+		}
+		baseline = baselineLabel(resolved.baseline);
+		const collected = await collectChangeset(run, root, resolved.baseline);
+		if ("error" in collected) {
+			host.notify(`review: ${collected.error}`, "error");
+			return;
+		}
+		if (cancelled()) return;
+
+		const changeset = collected.changeset;
+		if (isEmpty(changeset)) {
+			host.notify(`review: nothing changed since ${baseline}`, "warning");
+			return;
+		}
+
+		const sources = specSources(host.branch());
+		const explicit =
+			args.forSpec === undefined ? undefined : await resolveForSpec(args.forSpec, host.readTextFile);
+		const spec = assembleSpec({ explicit, loop: sources.loop, messages: sources.messages });
+
+		if (args.showSpec) {
+			host.inject(`**Review spec** — ${provenanceLine({ spec, changeset })}\n\n${renderSpec(spec)}`);
+			return;
+		}
+
+		phase = "starting the reviewer";
+		const { prompt, patchPath } = await fitPrompt(host, args, spec, changeset);
+		sessions = await host.sessionDir();
+		const before = await host.listSessions(sessions);
+		if (cancelled()) return;
+
+		host.notify(`review: reading ${baseline}`, "info");
+		phase = undefined;
+		attempted = true;
+
 		let spawned: SpawnedReviewer;
 		try {
 			spawned = host.spawn("pi", reviewerArgv(args, host, sessions, prompt), {
@@ -320,12 +357,25 @@ export async function runReview(host: ReviewHost, argsText: string): Promise<voi
 			host.inject(findingsMessage(spec, changeset, body), { triggerTurn: trigger });
 			return;
 		}
+		if (progress.stopReason === "error" || progress.error) {
+			// A provider failure after the reviewer started talking: the narration
+			// is not findings, so it never counts as a completed review.
+			outcome = "failed";
+			const reason = progress.error ? `: ${progress.error}` : "";
+			const trigger = findings !== undefined && !args.quiet;
+			const body = findings
+				? `${findings}\n\n---\nThe reviewer errored before finishing${reason}; the findings above may be incomplete.${where}${trigger ? TRIAGE : ""}`
+				: `**The review did not complete** — the reviewer errored${reason}.${where}`;
+			host.inject(findingsMessage(spec, changeset, body), { triggerTurn: trigger });
+			return;
+		}
 		if (findings) {
 			const trigger = !args.quiet;
 			outcome = "ok";
-			host.inject(findingsMessage(spec, changeset, `${findings}${earlyNote(exit, progress)}${where}${trigger ? TRIAGE : ""}`), {
-				triggerTurn: trigger,
-			});
+			host.inject(
+				findingsMessage(spec, changeset, `${findings}${earlyNote(exit, progress)}${where}${trigger ? TRIAGE : ""}`),
+				{ triggerTurn: trigger },
+			);
 			return;
 		}
 
@@ -348,24 +398,28 @@ export async function runReview(host: ReviewHost, argsText: string): Promise<voi
 		host.signal?.removeEventListener("abort", forwardAbort);
 		host.status(undefined);
 		// One line per review, cancels included: this is the thinking-level ledger.
+		// Validation failures (no repository, nothing changed) are not reviews.
 		try {
-			await host.appendUsage(
-				sessions,
-				usageLine({
-					at: started,
-					baseline: baselineLabel(resolved.baseline),
-					model: args.model ?? host.model,
-					thinking: args.thinking ?? host.thinking,
-					durationMs: Date.now() - started,
-					toolCalls: progress.toolCalls,
-					turns: progress.turns,
-					tokens: progress.tokens,
-					outcome,
-					exitCode: exit.code ?? undefined,
-					findingsChars: progress.findings?.length ?? 0,
-					session,
-				}),
-			);
+			const directory = sessions ?? (controller.signal.aborted ? await host.sessionDir() : undefined);
+			if (directory && (attempted || controller.signal.aborted)) {
+				await host.appendUsage(
+					directory,
+					usageLine({
+						at: started,
+						baseline,
+						model: args.model ?? host.model,
+						thinking: args.thinking ?? host.thinking,
+						durationMs: Date.now() - started,
+						toolCalls: progress.toolCalls,
+						turns: progress.turns,
+						tokens: progress.tokens,
+						outcome,
+						exitCode: exit.code ?? undefined,
+						findingsChars: progress.findings?.length ?? 0,
+						session,
+					}),
+				);
+			}
 		} catch (error) {
 			host.notify(`review: could not write the usage log: ${message(error)}`, "warning");
 		}

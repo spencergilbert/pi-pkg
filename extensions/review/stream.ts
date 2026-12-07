@@ -100,12 +100,19 @@ function messageText(message: unknown): string | undefined {
 /** Fold one record into the progress. Returns the same object when nothing changed. */
 export function progressFrom(progress: ReviewProgress, record: ReviewRecord): ReviewProgress {
 	switch (record.type) {
+		// Only `start` carries `args`: the end event has the result, the name,
+		// and a duration, so the target must be captured here or never at all.
+		case "tool_execution_start":
+			return {
+				...progress,
+				lastTool: text(record.toolName) ?? progress.lastTool,
+				lastTarget: toolTarget(record.args) ?? progress.lastTarget,
+			};
 		case "tool_execution_end":
 			return {
 				...progress,
 				toolCalls: progress.toolCalls + 1,
 				lastTool: text(record.toolName) ?? progress.lastTool,
-				lastTarget: toolTarget(record.args) ?? progress.lastTarget,
 			};
 		case "turn_end":
 			return { ...progress, turns: progress.turns + 1 };
@@ -118,11 +125,13 @@ export function progressFrom(progress: ReviewProgress, record: ReviewRecord): Re
 			if (message === null || typeof message !== "object") return progress;
 			const fields = message as Record<string, unknown>;
 			if (fields.role !== "assistant") return progress;
+			const stopReason = text(fields.stopReason) ?? progress.stopReason;
 			return {
 				...progress,
-				// The authoritative text; a retried run's later message wins.
-				findings: messageText(message) ?? progress.findings,
-				stopReason: text(fields.stopReason) ?? progress.stopReason,
+				// The authoritative text; a retried run's later message wins. An
+				// errored message clears what came before: narration is not findings.
+				findings: stopReason === "error" ? undefined : (messageText(message) ?? progress.findings),
+				stopReason,
 				tokens: usageTokens(fields.usage) || progress.tokens,
 			};
 		}

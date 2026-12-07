@@ -94,3 +94,15 @@ test("a truncated diff with no patch file asks rather than guessing", () => {
 	assert.match(prompt, /It is not inlined in this prompt\./);
 	assert.match(prompt, /Ask for the file rather than guessing at the change\./);
 });
+
+test("an oversized diffstat is capped, so the patch fallback can still fit", () => {
+	const stat = Array.from({ length: 500 }, (_, index) => ` file-${index}.ts | 1 +`).join("\n");
+	const prompt = buildReviewPrompt({
+		spec,
+		changeset: changeset({ truncated: true, stat, diffBytes: 200_000 }),
+		patchPath: "/tmp/patches/diff-1.patch",
+	});
+	assert.match(prompt, /… 420 more files/);
+	assert.equal(prompt.split("\n").filter((line) => /file-\d+\.ts/.test(line)).length, 80);
+	assert.match(prompt, /It is written to `\/tmp\/patches\/diff-1\.patch`\./);
+});

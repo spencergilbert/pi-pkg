@@ -116,6 +116,8 @@ export function spawnReviewer(
 		setTimeout(() => child.kill("SIGKILL"), KILL_GRACE_MS).unref();
 	};
 	options.signal.addEventListener("abort", kill, { once: true });
+	// An already-aborted signal never fires the listener: kill at once instead.
+	if (options.signal.aborted) kill();
 
 	let settled = false;
 	let settle: ((exit: { code: number | null; signal: string | null; stderr: string }) => void) | undefined;

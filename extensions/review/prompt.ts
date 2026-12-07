@@ -50,6 +50,8 @@ export function provenanceLine(input: PromptInput): string {
 export const MAX_PROMPT_BYTES = 96_000;
 const MAX_COMMIT_BYTES = 8_000;
 const MAX_COMMIT_LINES = 200;
+/** A diffstat is orientation, not evidence: cap it so the patch path can recover. */
+const MAX_STAT_LINES = 80;
 
 function commitsSection(commits: string): string {
 	const lines = commits.split("\n").filter(Boolean);
@@ -73,6 +75,13 @@ function untrackedSection(untracked: string[]): string {
 	return `### Untracked ${noun} (${untracked.length})\n\n${shown.join("\n")}\n\nUntracked code is part of the change set: read any that matters before judging it.`;
 }
 
+function statSection(stat: string): string {
+	const lines = stat.split("\n").filter(Boolean);
+	const shown = lines.slice(0, MAX_STAT_LINES);
+	if (lines.length > shown.length) shown.push(`… ${lines.length - shown.length} more files`);
+	return ["```text", shown.join("\n") || "(no diffstat)", "```"].join("\n");
+}
+
 function diffSection(changeset: Changeset, patchPath?: string): string {
 	if (!changeset.truncated) {
 		return `### Diff\n\n\`\`\`diff\n${changeset.diff.trim() || "(none)"}\n\`\`\``;
@@ -86,7 +95,7 @@ function diffSection(changeset: Changeset, patchPath?: string): string {
 		patchPath
 			? `Read it with \`read\` (${DEFAULT_MAX_LINES} lines or ${formatSize(DEFAULT_MAX_BYTES)} per call, continuing with \`offset\`), and \`grep\` that path for a file name to reach one file's hunk without paging.`
 			: "Ask for the file rather than guessing at the change.",
-		["```text", changeset.stat || "(no diffstat)", "```"].join("\n"),
+		statSection(changeset.stat),
 	].join("\n\n");
 }
 
