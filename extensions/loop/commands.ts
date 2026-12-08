@@ -7,6 +7,8 @@
  * `node --test`.
  */
 
+import { tokenize } from "./args.ts";
+
 export type LoopVerb = "status" | "edit" | "approve" | "pause" | "resume" | "clear" | "start";
 
 export interface LoopCommandRequest {
@@ -69,13 +71,35 @@ export function parseLoopArgs(args: string): LoopCommandRequest {
 }
 
 /**
- * Complete the token being typed: subcommands at the start, flags once the
- * token begins with `-`. An empty prefix offers the whole subcommand table.
+ * Complete the token being typed: subcommands only as the first token, flags
+ * once the token begins with `-`, and nothing where the argument is free text
+ * (`--name`, `--check`, `--max-turns`, or anything after `--`). Flags already
+ * given are dropped, except `--check`, which is repeatable.
  */
 export function loopArgumentCompletions(prefix: string): LoopCompletion[] | null {
-	const trimmed = prefix.trim();
-	const token = trimmed === "" ? "" : (trimmed.split(/\s+/).at(-1) ?? "");
-	const source = token.startsWith("-") ? LOOP_FLAGS : LOOP_COMMANDS;
-	const matches = source.filter((item) => item.value.startsWith(token));
+	const tokens = tokenize(prefix);
+	const afterSpace = prefix.endsWith(" ") || tokens.length === 0;
+	const token = afterSpace ? "" : (tokens[tokens.length - 1] as string);
+	const previous = afterSpace ? tokens[tokens.length - 1] : tokens[tokens.length - 2];
+
+	// `--` ends flags: everything after it is request text.
+	const escaped = tokens.indexOf("--");
+	if (escaped !== -1 && escaped < tokens.length - (afterSpace ? 0 : 1)) return null;
+	// These flags take free text; there is nothing honest to suggest.
+	if (previous !== undefined && ["--name", "--check", "--max-turns"].includes(previous)) return null;
+
+	if (token.startsWith("-")) {
+		// Only flags finished before the token being typed count as used.
+		const consumed = afterSpace ? tokens : tokens.slice(0, -1);
+		const used = new Set(consumed.filter((entry) => entry.startsWith("--") && entry !== "--check" && entry !== "--"));
+		const matches = LOOP_FLAGS.filter((flag) => !used.has(flag.value) && flag.value.startsWith(token));
+		return matches.length > 0 ? [...matches] : null;
+	}
+
+	// A subcommand is only possible as the first token; later ones are request
+	// text, where offering `status` would invent an argument.
+	const firstToken = tokens.length === 0 || (tokens.length === 1 && !afterSpace);
+	if (!firstToken) return null;
+	const matches = LOOP_COMMANDS.filter((command) => command.value.startsWith(token));
 	return matches.length > 0 ? [...matches] : null;
 }

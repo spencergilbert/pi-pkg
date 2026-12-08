@@ -42,6 +42,22 @@ test("completions filter the token being typed", () => {
 	assert.equal(loopArgumentCompletions("zzz"), null);
 });
 
+test("completion never invents an argument", () => {
+	// Subcommands are only possible first: a later word is request text.
+	assert.equal(loopArgumentCompletions("fix the st"), null);
+	assert.equal(loopArgumentCompletions("status "), null);
+	// Free-text flag values, and everything after the `--` escape.
+	assert.equal(loopArgumentCompletions("fix it --check "), null);
+	assert.equal(loopArgumentCompletions("fix it --name "), null);
+	assert.equal(loopArgumentCompletions("fix it --max-turns "), null);
+	assert.equal(loopArgumentCompletions("fix it -- --st"), null);
+	// A flag already given is not offered again; `--check` is repeatable.
+	const afterName = loopArgumentCompletions("fix it --name demo --")?.map((item) => item.value) ?? [];
+	assert.ok(!afterName.includes("--name"));
+	assert.ok(afterName.includes("--check"));
+	assert.ok(afterName.includes("--max-turns"));
+});
+
 test("parseLoopArgs recognizes verbs and keeps everything else as a request", () => {
 	assert.deepEqual(parseLoopArgs(""), { verb: "status", request: "" });
 	assert.deepEqual(parseLoopArgs("  STATUS "), { verb: "status", request: "" });
