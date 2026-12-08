@@ -638,3 +638,28 @@ test("--help prints the usage block and spawns nothing", async () => {
 	assert.match(injected[0] ?? "", /^Usage:/);
 	assert.match(injected[0] ?? "", /--since-last/);
 });
+
+test("--timeout kills the reviewer after the given number of minutes", async (t) => {
+	t.mock.timers.enable({ apis: ["setTimeout", "Date"] });
+	const { host, injected, usage } = fake();
+	// A child that never finishes on its own: only the abort ends it.
+	host.spawn = (_command, _args, options) => ({
+		records: (async function* () {})(),
+		done: new Promise((resolve) => {
+			options.signal.addEventListener(
+				"abort",
+				() => resolve({ code: null, signal: "SIGTERM", stderr: "" }),
+				{ once: true },
+			);
+		}),
+		kill: () => undefined,
+	});
+
+	const run = runReview(host, "--timeout 1");
+	await new Promise((resolve) => setImmediate(resolve));
+	t.mock.timers.tick(60_000);
+	await run;
+
+	assert.match(injected[0] ?? "", /stopped after 1 minute\./);
+	assert.equal(JSON.parse(usage[0] ?? "{}").outcome, "timeout");
+});

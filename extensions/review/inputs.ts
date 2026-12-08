@@ -40,6 +40,7 @@ export const REVIEW_FLAGS: readonly ReviewCompletion[] = [
 	{ value: "--for", label: "--for", description: "pin the spec to literal text or a file" },
 	{ value: "--model", label: "--model", description: "review with another model (provider/id)" },
 	{ value: "--thinking", label: "--thinking", description: "override the session thinking level" },
+	{ value: "--timeout", label: "--timeout", description: "kill the reviewer after N minutes (default 20)" },
 	{ value: "--since-last", label: "--since-last", description: "review the delta since the last completed review" },
 	{ value: "--show-spec", label: "--show-spec", description: "print the spec and provenance, spawn nothing" },
 	{ value: "--quiet", label: "--quiet", description: "report the findings without starting a turn" },
@@ -50,6 +51,7 @@ export const REVIEW_USAGE = [
 	"Usage:",
 	"  /review                     review since the trunk fork point",
 	"  /review <ref>               review since a revision (a delta when it is the revision the last review printed)",
+	"  /review --timeout <min>     kill the reviewer after N minutes (default 20)",
 	"  /review --since-last        review the delta since the last completed review",
 	'  /review --for "<text>"      pin the spec to literal text',
 	"  /review --for <path>        pin the spec to a file",
@@ -111,6 +113,8 @@ export interface ReviewArgs {
 	/** `--for` value before file resolution: spec text or a path. */
 	forSpec?: string;
 	model?: string;
+	/** Wall-clock limit on the reviewer, in minutes; the default is 20. */
+	timeoutMinutes?: number;
 	thinking?: ThinkingLevelArg;
 	showSpec: boolean;
 	/** `--help`: print the usage block instead of reviewing. */
@@ -168,6 +172,17 @@ export function parseReviewArgs(input: string): ReviewArgs {
 		}
 		if (token === "--help") {
 			args.help = true;
+			continue;
+		}
+		if (token === "--timeout") {
+			const value = tokens[index + 1];
+			if (value === undefined) return { ...args, error: "--timeout needs a value" };
+			index += 1;
+			const parsed = Number(value);
+			if (!Number.isInteger(parsed) || parsed <= 0) {
+				return { ...args, error: `invalid --timeout ${JSON.stringify(value)}: use a positive integer of minutes` };
+			}
+			args.timeoutMinutes = parsed;
 			continue;
 		}
 		if (token === "--since-last") {

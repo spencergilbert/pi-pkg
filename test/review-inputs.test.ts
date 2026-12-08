@@ -156,6 +156,7 @@ test("completion offers flags, drops the ones already given, and knows thinking 
 		"--for",
 		"--model",
 		"--thinking",
+		"--timeout",
 		"--show-spec",
 		"--quiet",
 		"--help",
@@ -169,4 +170,12 @@ test("free-text arguments get no invented candidates", () => {
 	assert.equal(reviewArgumentCompletions("--for ticket"), null);
 	assert.equal(reviewArgumentCompletions("--model anth"), null);
 	assert.equal(reviewArgumentCompletions("--zzz"), null);
+});
+
+test("--timeout takes positive whole minutes", () => {
+	assert.equal(parseReviewArgs("--timeout 5").timeoutMinutes, 5);
+	for (const bad of ["0", "-2", "1.5", "soon"]) {
+		assert.match(parseReviewArgs(`--timeout ${bad}`).error ?? "", /use a positive integer of minutes/, bad);
+	}
+	assert.match(parseReviewArgs("--timeout").error ?? "", /--timeout needs a value/);
 });

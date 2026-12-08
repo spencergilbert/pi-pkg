@@ -64,7 +64,8 @@ import {
 
 const REVIEWER_TOOLS = "read,grep,find,ls";
 const VCS_TIMEOUT_MS = 30_000;
-const REVIEW_TIMEOUT_MS = 20 * 60_000;
+/** Default wall-clock limit; `--timeout` overrides it per review. */
+const DEFAULT_TIMEOUT_MINUTES = 20;
 const MAX_STDERR_LINES = 20;
 /** Session entry recording the revision a completed review covered. */
 export const REVIEW_ENTRY_TYPE = "review-state";
@@ -211,10 +212,6 @@ function earlyNote(exit: ExitStatus, progress: ReviewProgress): string {
 	return `\n\n---\nThe review ended early — ${reasons.join("; ")}. The findings above may be incomplete.${caveat}`;
 }
 
-function minutes(ms: number): number {
-	return Math.round(ms / 60_000);
-}
-
 /**
  * Whether the reviewer read the whole range. Only a clean review may move the
  * `--since-last` anchor: a length stop or an early exit left work unread, and
@@ -272,10 +269,11 @@ export async function runReview(host: ReviewHost, argsText: string): Promise<voi
 	const started = Date.now();
 	const controller = new AbortController();
 	let timedOut = false;
+	const timeoutMinutes = args.timeoutMinutes ?? DEFAULT_TIMEOUT_MINUTES;
 	const timer = setTimeout(() => {
 		timedOut = true;
 		controller.abort();
-	}, REVIEW_TIMEOUT_MS);
+	}, timeoutMinutes * 60_000);
 	const forwardAbort = () => controller.abort();
 	host.signal?.addEventListener("abort", forwardAbort, { once: true });
 	// A signal that is already aborted never fires its listener.
@@ -433,7 +431,7 @@ export async function runReview(host: ReviewHost, argsText: string): Promise<voi
 				findingsMessage(
 					spec,
 					changeset,
-					`**The review did not complete** — the reviewer was stopped after ${minutes(REVIEW_TIMEOUT_MS)} minutes.${where}`,
+					`**The review did not complete** — the reviewer was stopped after ${timeoutMinutes} ${timeoutMinutes === 1 ? "minute" : "minutes"}.${where}`,
 				),
 			);
 			return;
