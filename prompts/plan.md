@@ -16,7 +16,8 @@ Each turn:
 Convergence:
 - Don't over-plan. A few tight bullets, not an essay — converge incrementally over a few exchanges rather than front-loading the whole plan.
 - Once the approach is settled, end the turn with a short concrete plan: ordered steps, files/areas touched, main risks, and what would count as done.
-- Then ask: "Ready to implement, or keep refining?"
+- Then offer the handoff while the plan is still fresh: `/loop <request> --check "<cmd>"` with *what would count as done* as the checks, so the criteria outlive this conversation and the harness re-reads and checks them. When a criterion is a judgement call rather than a command, start a plain `/loop <request>` — its criteria are proposed from this plan and frozen when I confirm them. Skip the handoff for a one-step change.
+- Ask: "Ready to implement, keep refining, or start a loop?"
 
 Rules:
 - No implementation until I explicitly approve. If I approve, exit planning mode and implement the agreed plan.

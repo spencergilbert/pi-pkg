@@ -11,7 +11,7 @@ Personal [Pi](https://pi.dev) package — extensions, skills, prompts, and theme
 
 ## Prompts
 
-- [plan](./prompts/plan.md) - lightweight discussion and planning mode for exploring a topic before doing any work.
+- [plan](./prompts/plan.md) - lightweight discussion and planning mode that hands the agreed plan to `/loop` when the work is big enough to drift.
 
 ## Skills
 
