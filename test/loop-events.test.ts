@@ -347,3 +347,32 @@ test("an edit is refused when the loop was cleared while the dialog was open", (
 		);
 	})();
 });
+
+test("an edit that lands while a check is running survives the settle", async (t) => {
+	const h = harness({
+		hasUI: true,
+		editor: (_title, text) => {
+			const state = JSON.parse(text);
+			state.criteria[0].text = "edited during the check";
+			return JSON.stringify(state);
+		},
+	});
+	t.after(h.cleanup);
+
+	await h.command('fix it --check "sleep 0.6"');
+	await h.startRun();
+
+	// Start the settle, then edit while its check is still running. The settle
+	// reads the live contract afterwards, so this is the race planSettle must not
+	// undo.
+	const settling = h.settle();
+	await new Promise((resolve) => setTimeout(resolve, 150));
+	await h.command("edit");
+	await settling;
+
+	const after = await h.snapshot();
+	assert.equal(after.criteria[0]?.text, "edited during the check");
+	// The check ran against the old definition, so it cannot mark the edit met.
+	assert.equal(after.criteria[0]?.met, false);
+	assert.equal(after.status, "active");
+});
