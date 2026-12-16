@@ -11,6 +11,17 @@ extensions/notify.ts
   Modified: simplified to OSC 777 notifications only; notify on agent_settled
   rather than agent_end.
 
+extensions/compaction.ts
+  Inspired by jagdeepsinghdev/pi-prefix-cache-compaction (MIT):
+  https://github.com/jagdeepsinghdev/pi-prefix-cache-compaction/blob/master/src/core.ts
+  Modified: Gufo-specific request reuse and assertions, streaming SSE summary
+  parsing, fallback guards, measurement entries/notifications, and Pi file
+  list/details handling.
+  Inspired by yuan-/pi-kvc (MIT):
+  https://github.com/yuan-/pi-kvc/blob/main/kvc.ts
+  Modified: single-file extension shape, automatic compaction takeover, and
+  Gufo-specific cache controls instead of a /kvc command.
+
 extensions/checkpoint.ts
   Derived from manojlds/pi-jj (MIT):
   https://github.com/manojlds/pi-jj/blob/main/src/runtime.ts
