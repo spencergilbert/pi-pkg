@@ -87,6 +87,18 @@ export interface CheckOptions {
 	env?: NodeJS.ProcessEnv;
 }
 
+/** Transient run details for the footer; never part of loop state. */
+export interface LoopCheckProgress {
+	/** Check criteria finished so far (run or cached). */
+	completed: number;
+	/** Check criteria with a command in the contract. */
+	total: number;
+	/** Criterion whose command is running, when there is one. */
+	current?: LoopCriterion;
+	/** When the current command or fingerprint phase started. */
+	startedAt: number;
+}
+
 export interface RunLoopChecksOptions {
 	cwd: string;
 	timeoutMs?: number;
@@ -94,6 +106,8 @@ export interface RunLoopChecksOptions {
 	/** Set false to skip writing `<shortId>/checks/*.log` (tests). */
 	logs?: boolean;
 	now?: () => number;
+	/** Called around fingerprinting and each command for live UI progress. */
+	onProgress?: (progress: LoopCheckProgress) => void;
 }
 
 export interface LoopCheckReport {
@@ -453,8 +467,11 @@ export function formatCheckLog(criterion: LoopCriterion, result: CheckResult, fi
  * digest, and identical-failure streak.
  */
 export async function runLoopChecks(loop: LoopState, options: RunLoopChecksOptions): Promise<LoopCheckReport> {
-	const fingerprint = await fingerprintTree(options.cwd);
 	const now = options.now ?? Date.now;
+	const total = loop.criteria.filter((criterion) => criterion.kind === "check" && criterion.check).length;
+	let completed = 0;
+	options.onProgress?.({ completed, total, startedAt: now() });
+	const fingerprint = await fingerprintTree(options.cwd);
 	const criteria: LoopCriterion[] = [];
 	const ran: string[] = [];
 	const skipped: string[] = [];
@@ -468,8 +485,11 @@ export async function runLoopChecks(loop: LoopState, options: RunLoopChecksOptio
 		if (fingerprint !== null && criterion.lastCheck?.fingerprint === fingerprint) {
 			criteria.push(criterion);
 			skipped.push(criterion.id);
+			completed += 1;
+			options.onProgress?.({ completed, total, startedAt: now() });
 			continue;
 		}
+		options.onProgress?.({ completed, total, current: criterion, startedAt: now() });
 		const result = await runCheck(criterion.check, {
 			cwd: options.cwd,
 			timeoutMs: options.timeoutMs,
@@ -484,6 +504,8 @@ export async function runLoopChecks(loop: LoopState, options: RunLoopChecksOptio
 		}
 		criteria.push(applyCheckResult(criterion, result, fingerprint, now()));
 		ran.push(criterion.id);
+		completed += 1;
+		options.onProgress?.({ completed, total, startedAt: now() });
 		if (result.aborted) {
 			// Keep the untouched remainder in the state instead of dropping it.
 			criteria.push(...loop.criteria.slice(i + 1));

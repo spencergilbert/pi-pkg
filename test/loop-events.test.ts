@@ -376,3 +376,26 @@ test("an edit that lands while a check is running survives the settle", async (t
 	assert.equal(after.criteria[0]?.met, false);
 	assert.equal(after.status, "active");
 });
+
+test("the footer shows a running check with a ticking timer until settle clears it", async (t) => {
+	const h = harness();
+	t.after(h.cleanup);
+	await h.command('fix the slow thing --check "sleep 10"');
+	await h.startRun();
+
+	const settling = h.settle();
+	const waitFor = async (pattern: RegExp): Promise<void> => {
+		const deadline = Date.now() + 5_000;
+		while (!pattern.test(h.getStatus("loop") ?? "")) {
+			assert.ok(Date.now() < deadline, `status never matched ${pattern}: ${h.getStatus("loop")}`);
+			await new Promise((resolve) => setTimeout(resolve, 25));
+		}
+	};
+
+	await waitFor(/running check 1\/1: sleep 10 \([1-9]\d*s\)/);
+	await h.command("pause");
+	await settling;
+	const status = h.getStatus("loop") ?? "";
+	assert.match(status, /paused/);
+	assert.doesNotMatch(status, /running check/);
+});

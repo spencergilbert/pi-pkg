@@ -24,7 +24,9 @@
  *
  * While a loop is current the footer carries one status line derived from
  * state — `name · status · turn N/M · criteria met · last check` — refreshed
- * only when the state changes, never by a ticker. Stopping or reaching review
+ * when the state changes, and once a second only while checks are running so
+ * the elapsed timer moves. The check indicator is closure-local UI, never part
+ * of loop state or the session log. Stopping or reaching review
  * writes one notification; a continuing turn stays quiet. With a
  * ready-for-review loop, `/loop` opens a selector of the next actions; Close
  * comes first and Approve last, so a stray Enter dismisses instead of
@@ -126,7 +128,7 @@ import {
 	type LoopEntryData,
 	type LoopState,
 } from "./state.ts";
-import { loopNotice, loopStatusSegments, LOOP_STATUS_ID } from "./status.ts";
+import { loopNotice, loopStatusSegments, LOOP_STATUS_ID, type LoopCheckActivity } from "./status.ts";
 import { deleteLoopMirror, ensureLoopExcludes, recentLoops, writeLoopMirror } from "./storage.ts";
 
 const RECENT_LOOP_LIMIT = 5;
@@ -314,8 +316,12 @@ export default function loopExtension(pi: ExtensionAPI) {
 	let runLoop: LoopState | null = null;
 	/** Tool calls in the current run; fallback progress signal for judged loops. */
 	let runToolCalls = 0;
-/** The check run in flight, so pause and shutdown can cut it short. */
-let runningChecks: AbortController | null = null;
+	/** The check run in flight, so pause and shutdown can cut it short. */
+	let runningChecks: AbortController | null = null;
+	/** Transient footer activity for the running checks, with the loop it belongs to. */
+	let checkActivity: (LoopCheckActivity & { loopId: string }) | null = null;
+	let checkTicker: ReturnType<typeof setInterval> | undefined;
+	const CHECK_TICK_MS = 1_000;
 	/** Set when a draft is approved mid-run, so that run joins the loop. */
 	let activatedLoopId: string | null = null;
 	const excludesEnsured = new Set<string>();
@@ -361,7 +367,17 @@ let runningChecks: AbortController | null = null;
 		} satisfies LoopEntryData);
 	}
 
-	/** One footer line, rewritten only when the loop state changes. */
+	function stopCheckTicker(): void {
+		if (checkTicker !== undefined) clearInterval(checkTicker);
+		checkTicker = undefined;
+	}
+
+	function stopCheckActivity(): void {
+		stopCheckTicker();
+		checkActivity = null;
+	}
+
+	/** One footer line, rewritten when state changes or on the check timer. */
 	function refreshStatus(ctx: ExtensionContext): void {
 		ctx.ui.setStatus(LOOP_STATUS_ID, loop ? renderStatusLine(ctx, loop) : undefined);
 	}
@@ -369,7 +385,9 @@ let runningChecks: AbortController | null = null;
 	/** The same line the plain formatter returns, colored with the active theme. */
 	function renderStatusLine(ctx: ExtensionContext, state: LoopState): string {
 		const theme = ctx.ui.theme;
-		return loopStatusSegments(state, displayName(ctx, state))
+		const activity =
+			checkActivity && state.status === "active" && checkActivity.loopId === state.id ? checkActivity : undefined;
+		return loopStatusSegments(state, displayName(ctx, state), activity)
 			.map((segment) => {
 				const text = theme.fg(segment.tone, segment.text);
 				return segment.bold ? theme.bold(text) : text;
@@ -686,6 +704,7 @@ let runningChecks: AbortController | null = null;
 
 	pi.on("session_start", async (_event, ctx) => {
 		runningChecks = null;
+		stopCheckActivity();
 		reconstruct(ctx);
 	});
 
@@ -693,6 +712,7 @@ let runningChecks: AbortController | null = null;
 	pi.on("session_shutdown", () => {
 		runningChecks?.abort();
 		runningChecks = null;
+		stopCheckActivity();
 	});
 
 	pi.on("session_tree", async (_event, ctx) => {
@@ -747,10 +767,27 @@ let runningChecks: AbortController | null = null;
 			pendingMessages === 0 &&
 			current.criteria.some((criterion) => criterion.kind === "check" && criterion.check)
 		) {
+			const total = current.criteria.filter((criterion) => criterion.kind === "check" && criterion.check).length;
+			checkActivity = { loopId: current.id, completed: 0, total, startedAt: Date.now() };
+			stopCheckTicker();
+			checkTicker = setInterval(() => refreshStatus(ctx), CHECK_TICK_MS);
+			(checkTicker as { unref?: () => void }).unref?.();
+			refreshStatus(ctx);
 			try {
 				const report: LoopCheckReport = await runLoopChecks(current, {
 					cwd: ctx.cwd,
 					signal: controller.signal,
+					onProgress(progress) {
+						if (checkActivity?.loopId !== current.id) return;
+						checkActivity = {
+							loopId: current.id,
+							completed: progress.completed,
+							total: progress.total,
+							current: progress.current ? (progress.current.check ?? progress.current.text) : undefined,
+							startedAt: progress.startedAt,
+						};
+						refreshStatus(ctx);
+					},
 				});
 				// A command may have paused, edited, or replaced the loop while checks ran.
 				if (!loop || loop.id !== current.id || loop.status !== "active") return;
@@ -762,6 +799,8 @@ let runningChecks: AbortController | null = null;
 				ctx.ui.notify(`loop: checks could not run: ${error instanceof Error ? error.message : String(error)}`, "error");
 			} finally {
 				if (runningChecks === controller) runningChecks = null;
+				stopCheckActivity();
+				refreshStatus(ctx);
 			}
 		}
 

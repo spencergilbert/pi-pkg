@@ -339,3 +339,43 @@ test("a runtime mirror in a subdirectory is not a working-tree change", async ()
 	writeFileSync(join(dir, "sub", "real.txt"), "real\n");
 	assert.notEqual(await fingerprintTree(dir), clean);
 });
+
+test("runLoopChecks reports progress for fingerprinting, each command, and cache skips", async () => {
+	const dir = tempDir(true);
+	const loop = createLoop("fix it", { checks: ["true", "true"], now: NOW });
+	const seen: Array<{ completed: number; total: number; current?: string }> = [];
+	const report = await runLoopChecks(loop, {
+		cwd: dir,
+		onProgress(progress) {
+			seen.push({
+				completed: progress.completed,
+				total: progress.total,
+				current: progress.current?.check,
+			});
+		},
+	});
+	assert.deepEqual(seen, [
+		{ completed: 0, total: 2, current: undefined },
+		{ completed: 0, total: 2, current: "true" },
+		{ completed: 1, total: 2, current: undefined },
+		{ completed: 1, total: 2, current: "true" },
+		{ completed: 2, total: 2, current: undefined },
+	]);
+
+	const cached: typeof seen = [];
+	await runLoopChecks({ ...loop, criteria: report.criteria }, {
+		cwd: dir,
+		onProgress(progress) {
+			cached.push({
+				completed: progress.completed,
+				total: progress.total,
+				current: progress.current?.check,
+			});
+		},
+	});
+	assert.deepEqual(cached, [
+		{ completed: 0, total: 2, current: undefined },
+		{ completed: 1, total: 2, current: undefined },
+		{ completed: 2, total: 2, current: undefined },
+	]);
+});

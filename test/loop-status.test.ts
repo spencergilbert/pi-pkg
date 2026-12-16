@@ -143,3 +143,41 @@ test("review and stop states notify with the next command", () => {
 	assert.equal(stopped?.level, "warning");
 	assert.match(stopped?.message ?? "", /^■ Loop .*stopped: turn cap reached/);
 });
+
+test("running checks replace the last-check segment and carry elapsed time", () => {
+	const loop = createLoop("make the suite green", { checks: ["npm test", "npm run lint"], maxTurns: 12, now: NOW });
+	const active = loopStatusLine(loop, loop.name, {
+		completed: 0,
+		total: 2,
+		current: "npm test",
+		startedAt: NOW,
+	}, NOW + 12_400);
+	assert.equal(active, "● · make-the-suite-green · active · turn 0/12 · 0/2 met · running check 1/2: npm test (12s)");
+
+	const between = loopStatusLine(loop, loop.name, {
+		completed: 1,
+		total: 2,
+		startedAt: NOW,
+	}, NOW + 65_000);
+	assert.equal(between, "● · make-the-suite-green · active · turn 0/12 · 0/2 met · running checks 1/2 (1m 05s)");
+});
+
+test("running check labels stay on one line and are bounded", () => {
+	const loop = createLoop("make the suite green", { checks: ["npm test"], now: NOW });
+	const line = loopStatusLine(loop, loop.name, {
+		completed: 0,
+		total: 1,
+		current: `echo ${"x".repeat(100)}\nmore`,
+		startedAt: NOW,
+	}, NOW);
+	const segment = loopStatusSegments(loop, loop.name, {
+		completed: 0,
+		total: 1,
+		current: `echo ${"x".repeat(100)}\nmore`,
+		startedAt: NOW,
+	}, NOW).at(-1);
+	assert.equal(segment?.tone, "accent");
+	assert.ok(segment && segment.text.length < 100);
+	assert.doesNotMatch(line, /\n/);
+	assert.match(line, /…/);
+});

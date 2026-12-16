@@ -1,9 +1,10 @@
 /**
  * Loop status line and stop/review notices.
  *
- * Both are pure projections of loop state: the footer line is rebuilt only
- * when state changes (there is no ticker), and a notice exists only for a
- * loop that has stopped or reached review. A continuing turn is silent.
+ * Both are pure projections: the footer line is rebuilt when state changes,
+ * and only while checks are actually running does the extension tick once a
+ * second to keep the elapsed timer moving. A notice exists only for a loop
+ * that has stopped or reached review; a continuing turn is silent.
  *
  * The formatter returns plain segments with a tone, so the same line can be
  * rendered with the active theme in the TUI and with no styling elsewhere.
@@ -33,6 +34,42 @@ export interface StatusSegment {
 export interface LoopNotice {
 	message: string;
 	level: "info" | "warning";
+}
+
+/** Transient check runner activity; lives in the extension closure, not state. */
+export interface LoopCheckActivity {
+	completed: number;
+	total: number;
+	/** Label of the command currently running, if any. */
+	current?: string;
+	startedAt: number;
+}
+
+function oneLineLabel(text: string, maxChars = 48): string {
+	const clean = text.replace(/\s+/g, " ").trim();
+	if (!clean) return "check";
+	const chars = [...clean];
+	return chars.length > maxChars ? `${chars.slice(0, maxChars - 1).join("")}…` : clean;
+}
+
+/** Short elapsed clock for the running-check segment: `0s`, `12s`, `1m 05s`. */
+export function formatElapsed(ms: number): string {
+	const seconds = Math.max(0, Math.floor(ms / 1000));
+	if (seconds < 60) return `${seconds}s`;
+	const minutes = Math.floor(seconds / 60);
+	return `${minutes}m ${String(seconds % 60).padStart(2, "0")}s`;
+}
+
+function checkActivitySegment(activity: LoopCheckActivity, now: number): StatusSegment {
+	const elapsed = formatElapsed(now - activity.startedAt);
+	if (activity.current) {
+		const index = Math.min(activity.total, activity.completed + 1);
+		return {
+			text: `running check ${index}/${activity.total}: ${oneLineLabel(activity.current)} (${elapsed})`,
+			tone: "accent",
+		};
+	}
+	return { text: `running checks ${activity.completed}/${activity.total} (${elapsed})`, tone: "accent" };
 }
 
 function statusTone(status: LoopStatus): StatusTone {
@@ -84,8 +121,13 @@ function lastCheckSegment(loop: LoopState): StatusSegment {
 	return { text: `check exit ${latest.lastCheck.exitCode}`, tone: "error" };
 }
 
-/** Footer segments: `icon · name · status · turn/criteria · last check`. */
-export function loopStatusSegments(loop: LoopState, name = loop.name): StatusSegment[] {
+/** Footer segments: `icon · name · status · turn/criteria · last check/running`. */
+export function loopStatusSegments(
+	loop: LoopState,
+	name = loop.name,
+	activity?: LoopCheckActivity,
+	now = Date.now(),
+): StatusSegment[] {
 	const tone = statusTone(loop.status);
 	const segments: StatusSegment[] = [
 		{ text: statusIcon(loop.status), tone },
@@ -103,13 +145,18 @@ export function loopStatusSegments(loop: LoopState, name = loop.name): StatusSeg
 		tone: allDone ? "success" : "muted",
 		bold: allDone,
 	});
-	segments.push(lastCheckSegment(loop));
+	segments.push(activity ? checkActivitySegment(activity, now) : lastCheckSegment(loop));
 	return segments;
 }
 
 /** Plain line, for logs and tests that do not render a theme. */
-export function loopStatusLine(loop: LoopState, name = loop.name): string {
-	return loopStatusSegments(loop, name)
+export function loopStatusLine(
+	loop: LoopState,
+	name = loop.name,
+	activity?: LoopCheckActivity,
+	now = Date.now(),
+): string {
+	return loopStatusSegments(loop, name, activity, now)
 		.map((segment) => segment.text)
 		.join(" · ");
 }
