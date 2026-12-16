@@ -2,6 +2,10 @@
 
 All notable changes to pi-pkg are documented here. Versions match the Git tags.
 
+## 0.7.0
+
+* Added the `compaction` extension: Gufo compactions now resend the last real request with one summary instruction appended, preserving the exact prompt prefix so Gufo reuses its cache instead of re-reading the whole context. Every unsafe condition — overflow, missing recording, model/branch/context drift, auth or HTTP/stream error, timeout, non-`stop` finish, or tool call — falls back to Pi's default compaction; cancelled requests cancel cleanly. Every compaction across all providers is timed, cache/usage measured, persisted as a hidden `compaction-stats` entry, and reported in the TUI, including fallback reasons.
+
 ## 0.6.0
 
 * `/plan` ends by offering its plan to `/loop`, so the criteria the conversation just named are the ones the harness checks: `--check` criteria become the loop's checks, and a criterion that is a judgement call starts a plain `/loop` whose criteria are proposed from the plan and frozen on confirmation. The plan stays a conversation, deliberately — what outlives it is the criteria, not a plan document, which the preservation data says nobody re-reads — and the handoff is skipped for one-step changes, where the loop costs more than the work.
