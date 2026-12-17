@@ -2,6 +2,10 @@
 
 All notable changes to pi-pkg are documented here. Versions match the Git tags.
 
+## 0.8.0
+
+* The `compaction` extension no longer posts a TUI notification for each compaction. The happy-path line was cleared by Pi's `compaction_end` re-render anyway, so only failure notifications ever reached the user; measurements remain in the hidden `compaction-stats` session entry, which is reviewed after the fact to judge whether the cache-preserving takeover worked.
+
 ## 0.7.0
 
 * Added the `compaction` extension: Gufo compactions now resend the last real request with one summary instruction appended, preserving the exact prompt prefix so Gufo reuses its cache instead of re-reading the whole context. Every unsafe condition — overflow, missing recording, model/branch/context drift, auth or HTTP/stream error, timeout, non-`stop` finish, or tool call — falls back to Pi's default compaction; cancelled requests cancel cleanly. Every compaction across all providers is timed, cache/usage measured, persisted as a hidden `compaction-stats` entry, and reported in the TUI, including fallback reasons.
