@@ -370,7 +370,7 @@ test("token cap clamps to the context window and builder URL is joined safely", 
 	assert.equal(chatCompletionsUrl("http://host/v1/chat/completions"), "http://host/v1/chat/completions");
 });
 
-test("stats include cache ratio, fallback reason, and Gufo timings in notifications", () => {
+test("stats include cache ratio, fallback reason, and Gufo timings", () => {
 	const stats = buildCompactionStats({
 		startedAt: 1000,
 		now: 2500,
@@ -435,7 +435,7 @@ test("Gufo compaction takes over with an asserted request and returns the Pi res
 	});
 	try {
 		const { call, entries } = fakePi();
-		const { ctx, notifications } = fakeContext({ authBaseUrl: server.url });
+		const { ctx } = fakeContext({ authBaseUrl: server.url });
 		await call("before_provider_request", { type: "before_provider_request", payload: recordedBody() }, ctx);
 		const result = (await call("session_before_compact", compactEvent(), ctx)) as {
 			compaction?: { summary: string; firstKeptEntryId: string; tokensBefore: number; details?: unknown };
@@ -475,8 +475,6 @@ test("Gufo compaction takes over with an asserted request and returns the Pi res
 		const stats = entries[0]?.data as { fromExtension: boolean; timings?: { cacheN: number; promptN: number } };
 		assert.equal(stats.fromExtension, true);
 		assert.deepEqual(stats.timings, { cacheN: 980, promptN: 20 });
-		assert.equal(notifications.length, 1);
-		assert.match(notifications[0]?.message ?? "", /cache_n=980 prompt_n=20/);
 
 		const second = await call("session_before_compact", compactEvent(), ctx);
 		assert.equal(second, undefined, "recording is consumed after compaction");
@@ -499,7 +497,7 @@ test("pre-aborted compaction cancels cleanly", async () => {
 
 test("non-Gufo and failed compactions are still measured with fallback reasons", async () => {
 	const { call, entries } = fakePi();
-	const { ctx, notifications } = fakeContext({
+	const { ctx } = fakeContext({
 		model: { provider: "opencode", id: "model", api: "openai-completions", baseUrl: "http://unused", maxTokens: 4096, contextWindow: 100000 },
 	});
 	const before = await call("session_before_compact", compactEvent({ tokensBefore: 60000 }), ctx);
@@ -532,7 +530,6 @@ test("non-Gufo and failed compactions are still measured with fallback reasons",
 	assert.equal(stats.fallbackReason, "not-target-provider");
 	assert.equal(stats.usage?.promptTokens, 10000);
 	assert.equal(stats.usage?.cacheHitRatio, 0.9);
-	assert.match(notifications[0]?.message ?? "", /fallback: not-target-provider/);
 
 	await call(
 		"session_compact_failed",
@@ -548,7 +545,6 @@ test("non-Gufo and failed compactions are still measured with fallback reasons",
 	assert.equal(entries.length, 2);
 	const failed = entries[1]?.data as { outcome: string };
 	assert.equal(failed.outcome, "aborted");
-	assert.equal(notifications[1]?.type, "warning");
 });
 
 test("HTTP errors fall back to Pi's default compaction", async () => {

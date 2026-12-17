@@ -15,9 +15,9 @@
  * timeout, non-`stop` finish, or tool call falls back to Pi's default
  * compaction; Esc cancels the in-flight request.
  *
- * Measurements are written as hidden `compaction-stats` session entries and
- * shown as a TUI notification for every compaction, including fallback and
- * non-Gufo runs.
+ * Measurements are written as hidden `compaction-stats` session entries for
+ * every compaction, including fallback and non-Gufo runs. There is no TUI
+ * output; review the entries after the fact to evaluate success.
  *
  * Inspired by [jagdeepsinghdev/pi-prefix-cache-compaction
  * `src/core.ts`](https://github.com/jagdeepsinghdev/pi-prefix-cache-compaction/blob/master/src/core.ts)
@@ -800,15 +800,6 @@ async function tryHandleCompaction(
 const recordedBySession = new Map<string, RecordedRequest>();
 const pendingBySession = new Map<string, PendingCompaction>();
 
-function notifyStats(ctx: ExtensionContext, stats: CompactionStats): void {
-	if (ctx.mode !== "tui") return;
-	try {
-		ctx.ui.notify(formatCompactionStats(stats), stats.outcome === "ok" ? "info" : "warning");
-	} catch {
-		// Metrics must never break compaction.
-	}
-}
-
 function persistStats(pi: ExtensionAPI, stats: CompactionStats): void {
 	try {
 		pi.appendEntry(STATS_ENTRY_TYPE, stats);
@@ -888,7 +879,6 @@ export default function compactionExtension(pi: ExtensionAPI) {
 			timings: pending?.timings,
 		});
 		persistStats(pi, stats);
-		notifyStats(ctx, stats);
 	});
 
 	pi.on("session_compact_failed", (event: SessionCompactFailedEvent, ctx) => {
@@ -910,7 +900,6 @@ export default function compactionExtension(pi: ExtensionAPI) {
 			timings: pending?.timings,
 		});
 		persistStats(pi, stats);
-		notifyStats(ctx, stats);
 	});
 
 	pi.on("session_shutdown", (_event, ctx) => {
