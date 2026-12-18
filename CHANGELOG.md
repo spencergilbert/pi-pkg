@@ -2,6 +2,11 @@
 
 All notable changes to pi-pkg are documented here. Versions match the Git tags.
 
+## 0.9.0
+
+* Removed the `kagi` skill. Web search and extraction now go through Kagi's hosted MCP server (`https://mcp.kagi.com/mcp`, OAuth sign-in), which is configured per machine rather than shipped here; the skill's scripts remain in the Git history. Consumers who want them back can restore the skill or point their agent at the MCP server.
+* The `tangled` skill's README records a TODO: Tangled now ships an official `tangled` CLI that already covers more ground than `tg` in places (comment reading, reactions, assignees, label management, merge strategies), but at v0.1.0 it lacks `pr checkout`, `repo clone|list|search`, `string`, `ssh-key`, and `--expected-cid`-style write safety. Revisit the switch once those land.
+
 ## 0.8.0
 
 * The `compaction` extension no longer posts a TUI notification for each compaction. The happy-path line was cleared by Pi's `compaction_end` re-render anyway, so only failure notifications ever reached the user; measurements remain in the hidden `compaction-stats` session entry, which is reviewed after the fact to judge whether the cache-preserving takeover worked.
