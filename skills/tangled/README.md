@@ -115,3 +115,7 @@ git remote set-url origin https://tangled.org/<repo-did>
 - **A workflow stuck `blocked`** — it waits for `tg pipeline approve <id>`, a human review gate rather than a retry.
 - **A pipeline failed but reading its logs exited 0** — expected: `tg pipeline logs` reports only stream failures. The non-zero exit lives in `tg pipeline status`, which is the pass/fail check.
 - **`tg repo delete` refuses to run** — it requires `--yes`, which is the prompt's job to ask for, not the agent's.
+
+## Future: the official `tangled` CLI
+
+TODO: evaluate moving off `tg` once the official CLI matures. Tangled now ships its own CLI (`tangled`, in the `tangled.org/core` monorepo; v0.1.0 as of 2026-12, docs at <https://cli.tangled.org/>), and it bundles an agent skill that upgrades with the binary (`tangled skill show`). It already goes beyond `tg` in places — reading and replying to comments, reactions, assignees, label management, squash and merge-commit merges, CI secrets, release artifacts — but at v0.1.0 it lacks what this skill's workflow depends on: `pr checkout`, `repo clone|list|search`, `string`, `ssh-key`, and `--expected-cid`-style write safety. Revisit when those land.
