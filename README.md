@@ -19,6 +19,5 @@ Personal [Pi](https://pi.dev) package — extensions, skills, prompts, and theme
 - [commit](./skills/commit/README.md) - commit changes under `git` or `jj` with a message matching the repository's own conventions.
 - [github](./skills/github/README.md) - use the `gh` CLI when interacting with GitHub.
 - [gitlab](./skills/gitlab/README.md) - use the `glab` CLI when interacting with GitLab.
-- [kagi](./skills/kagi/README.md) - web search and extraction via the Kagi API.
 - [session-review](./skills/session-review/README.md) - analyze Pi session logs for tool friction, token/cost trends, and compaction behavior, with evidence-backed proposals.
 - [tangled](./skills/tangled/README.md) - use the `tg` CLI when interacting with Tangled.

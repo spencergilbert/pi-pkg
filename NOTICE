@@ -57,12 +57,6 @@ skills/gitlab/SKILL.md
   adds identity (`glab` has no `@me`), output-projection, non-interactive
   safety, approval and reviewed-SHA-merge habits.
 
-skills/kagi/scripts/{search,extract}.mjs
-  Inspired by badlogic/pi-skills (MIT, Copyright (c) 2024 Mario Zechner):
-  https://github.com/badlogic/pi-skills/blob/main/brave-search/search.js
-  Modified: rewritten against the Kagi Universal Search API (v1); key read from
-  the OS keyring instead of an environment variable.
-
 skills/commit/SKILL.md
   Inspired by mitsuhiko/agent-stuff (Apache-2.0):
   https://github.com/mitsuhiko/agent-stuff/blob/main/skills/commit/SKILL.md
