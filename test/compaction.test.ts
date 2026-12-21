@@ -177,7 +177,7 @@ test("request builder keeps the recorded prefix byte-identical and adds one mess
 	const next = buildSummaryRequest(original, "Summarize this.", 4096);
 	assert.equal(JSON.stringify(original), before, "recorded body is not mutated");
 	assert.equal(next.stream, true);
-	assert.equal(next.cache_capture, false);
+	assert.equal("cache_capture" in next, false);
 	assert.equal(next.max_completion_tokens, 4096);
 	assert.deepEqual(next.messages, [
 		...(original.messages as unknown[]),
@@ -212,6 +212,10 @@ test("request assertion rejects changed prompt fields and extra messages", () =>
 	assert.throws(
 		() => assertSummaryRequest(original, changedMessages, "Summarize this.", "max_completion_tokens"),
 		/appended message/,
+	);
+	assert.throws(
+		() => assertSummaryRequest(original, { ...next, cache_capture: false }, "Summarize this.", "max_completion_tokens"),
+		/unexpected added field: cache_capture/,
 	);
 	assert.throws(() => buildSummaryRequest({}, "x"), /no messages/);
 	assert.throws(() => buildSummaryRequest(original, "   "), /instruction is empty/);
@@ -365,7 +369,10 @@ test("token cap clamps to the context window and builder URL is joined safely", 
 	assert.equal(summaryTokenCap({ maxTokens: 16384, contextWindow: 5000 }, 3000), 976);
 	assert.equal(summaryTokenCap({ maxTokens: 16384, contextWindow: 5000 }, 4500), null);
 	assert.equal(isTargetModel(LEMONADE_MODEL), true);
+	assert.equal(isTargetModel({ provider: "opencode-go", api: "openai-completions" }), true);
+	assert.equal(isTargetModel({ provider: "opencode", api: "openai-completions" }), false);
 	assert.equal(isTargetModel({ provider: "lemonade", api: "openai-responses" }), false);
+	assert.equal(isTargetModel({ provider: "deepseek", api: "openai-completions" }), false);
 	assert.equal(chatCompletionsUrl("http://host/v1/"), "http://host/v1/chat/completions");
 	assert.equal(chatCompletionsUrl("http://host/v1/chat/completions"), "http://host/v1/chat/completions");
 });
@@ -416,7 +423,7 @@ test("Lemonade compaction takes over with an asserted request and returns the Pi
 	const server = await startServer((_req, res, body) => {
 		const parsed = JSON.parse(body) as Record<string, unknown>;
 		assert.equal(parsed.stream, true);
-		assert.equal(parsed.cache_capture, false);
+		assert.equal("cache_capture" in parsed, false);
 		assert.equal((parsed.messages as unknown[]).length, 3);
 		assert.deepEqual((parsed.messages as { role: string; content: string }[])[2], {
 			role: "user",
@@ -495,10 +502,10 @@ test("pre-aborted compaction cancels cleanly", async () => {
 	assert.deepEqual(result, { cancel: true });
 });
 
-test("non-Lemonade and failed compactions are still measured with fallback reasons", async () => {
+test("non-target and failed compactions are still measured with fallback reasons", async () => {
 	const { call, entries } = fakePi();
 	const { ctx } = fakeContext({
-		model: { provider: "opencode", id: "model", api: "openai-completions", baseUrl: "http://unused", maxTokens: 4096, contextWindow: 100000 },
+		model: { provider: "deepseek", id: "model", api: "openai-completions", baseUrl: "http://unused", maxTokens: 4096, contextWindow: 100000 },
 	});
 	const before = await call("session_before_compact", compactEvent({ tokensBefore: 60000 }), ctx);
 	assert.equal(before, undefined);

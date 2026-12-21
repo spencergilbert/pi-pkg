@@ -3,20 +3,20 @@
  *
  * Reuses the provider prompt cache for compaction summaries, and measures
  * every compaction regardless of provider. Currently the takeover targets
- * Lemonade over `openai-completions`; all other models fall through to Pi's
- * default compaction while still getting timing/cache statistics.
+ * Lemonade and OpenCode Go over `openai-completions`; all other models fall
+ * through to Pi's default compaction while still getting timing/cache
+ * statistics.
  *
- * On Lemonade, Pi's default compaction misses the cache because it changes the
- * system prompt and repacks the conversation into one user message. This
- * extension records the last real Lemonade request body, then at compaction time
- * clones it, appends one summary instruction, sets `cache_capture: false`, and
- * sends it directly so the cached prefix is preserved without writing new
- * checkpoints from the one-off summary. Every guard, HTTP/stream error,
+ * On these providers, Pi's default compaction misses the cache because it
+ * changes the system prompt and repacks the conversation into one user
+ * message. This extension records the last real request body, then at
+ * compaction time clones it, appends one summary instruction, and sends it
+ * directly so the cached prefix is preserved. Every guard, HTTP/stream error,
  * timeout, non-`stop` finish, or tool call falls back to Pi's default
  * compaction; Esc cancels the in-flight request.
  *
  * Measurements are written as hidden `compaction-stats` session entries for
- * every compaction, including fallback and non-Lemonade runs. There is no TUI
+ * every compaction, including fallback and non-target runs. There is no TUI
  * output; review the entries after the fact to evaluate success.
  *
  * Inspired by [jagdeepsinghdev/pi-prefix-cache-compaction
@@ -44,7 +44,7 @@ import type {
 	SessionCompactFailedEvent,
 } from "@earendil-works/pi-coding-agent";
 
-const TARGET_PROVIDER = "lemonade";
+const TARGET_PROVIDERS = new Set(["lemonade", "opencode-go"]);
 const TARGET_API = "openai-completions";
 export const STATS_ENTRY_TYPE = "compaction-stats";
 export const IDLE_TIMEOUT_MS = 20 * 60 * 1000;
@@ -155,7 +155,7 @@ function num(value: unknown): number | undefined {
 }
 
 export function isTargetModel(model: { provider?: string; api?: string } | undefined): boolean {
-	return model?.provider === TARGET_PROVIDER && model?.api === TARGET_API;
+	return model?.provider !== undefined && TARGET_PROVIDERS.has(model.provider) && model?.api === TARGET_API;
 }
 
 function contentText(content: unknown): string {
@@ -205,9 +205,9 @@ function outputCapField(body: Record<string, unknown>): "max_completion_tokens" 
 }
 
 /**
- * Clone a recorded request, switch it to streaming with cache capture off,
- * append exactly one summary instruction, and assert every other field is
- * byte-identical. Throws when the request cannot be safely constructed.
+ * Clone a recorded request, switch it to streaming, append exactly one summary
+ * instruction, and assert every other field is byte-identical. Throws when the
+ * request cannot be safely constructed.
  */
 export function buildSummaryRequest(
 	recordedBody: unknown,
@@ -224,7 +224,6 @@ export function buildSummaryRequest(
 	const nextMessages = next.messages as unknown[];
 	nextMessages.push({ role: "user", content: instruction });
 	next.stream = true;
-	next.cache_capture = false;
 
 	const capKey = outputCapField(original);
 	if (capKey && maxTokens !== undefined) next[capKey] = maxTokens;
@@ -239,7 +238,7 @@ export function assertSummaryRequest(
 	instruction: string,
 	capKey?: "max_completion_tokens" | "max_tokens",
 ): void {
-	const allowed = new Set(["stream", "cache_capture"]);
+	const allowed = new Set(["stream"]);
 	if (capKey) allowed.add(capKey);
 
 	for (const key of Object.keys(recorded)) {
@@ -269,7 +268,6 @@ export function assertSummaryRequest(
 		throw new Error("appended message is not the summary instruction");
 	}
 	if (next.stream !== true) throw new Error("stream must be enabled");
-	if (next.cache_capture !== false) throw new Error("cache_capture must be disabled");
 }
 
 export interface RecordedGuardInput {
