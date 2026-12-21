@@ -2,6 +2,10 @@
 
 All notable changes to pi-pkg are documented here. Versions match the Git tags.
 
+## 0.10.0
+
+* The `compaction` extension's cache-preserving takeover targets the `lemonade` provider: the local server at lab-0.local:8080 runs Lemonade now, so `TARGET_PROVIDER` and the test fixtures follow, and `RawGufoTimings` becomes `RawLemonadeTimings`. The timings payload keeps its llama.cpp shape from Lemonade's backend, and every fallback guard is unchanged.
+
 ## 0.9.0
 
 * Removed the `kagi` skill. Web search and extraction now go through Kagi's hosted MCP server (`https://mcp.kagi.com/mcp`, OAuth sign-in), which is configured per machine rather than shipped here; the skill's scripts remain in the Git history. Consumers who want them back can restore the skill or point their agent at the MCP server.
