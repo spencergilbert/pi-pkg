@@ -25,8 +25,8 @@ import compactionExtension, {
 	STATS_ENTRY_TYPE,
 } from "../extensions/compaction.ts";
 
-const GUFO_MODEL = {
-	provider: "gufo",
+const LEMONADE_MODEL = {
+	provider: "lemonade",
 	id: "qwen4-35b-a3b",
 	api: "openai-completions",
 	baseUrl: "http://127.0.0.1:1/v1",
@@ -119,7 +119,7 @@ function fakeContext(
 	overrides: {
 		mode?: string;
 		sessionId?: string;
-		model?: typeof GUFO_MODEL | Record<string, unknown> | undefined;
+		model?: typeof LEMONADE_MODEL | Record<string, unknown> | undefined;
 		leafId?: string | null;
 		authBaseUrl?: string;
 	} = {},
@@ -128,7 +128,7 @@ function fakeContext(
 	const ctx = {
 		mode: overrides.mode ?? "tui",
 		hasUI: true,
-		model: overrides.model === undefined ? GUFO_MODEL : overrides.model,
+		model: overrides.model === undefined ? LEMONADE_MODEL : overrides.model,
 		ui: {
 			notify: (message: string, type?: string) => {
 				notifications.push({ message, type });
@@ -232,14 +232,14 @@ test("summarizer requests are skipped, including branch-summary shaped payloads"
 test("guards step aside for every unsafe condition", () => {
 	const base = {
 		reason: "manual" as const,
-		model: GUFO_MODEL,
-		recorded: { leafId: "leaf-1", provider: "gufo", modelId: "qwen4-35b-a3b" },
+		model: LEMONADE_MODEL,
+		recorded: { leafId: "leaf-1", provider: "lemonade", modelId: "qwen4-35b-a3b" },
 		branchEntries: branch(),
 		firstKeptEntryId: "a1",
 	};
 	assert.equal(guardRecordedRequest(base), undefined);
 	assert.equal(guardRecordedRequest({ ...base, reason: "overflow" }), "overflow");
-	assert.equal(guardRecordedRequest({ ...base, model: { ...GUFO_MODEL, provider: "other" } }), "not-target-provider");
+	assert.equal(guardRecordedRequest({ ...base, model: { ...LEMONADE_MODEL, provider: "other" } }), "not-target-provider");
 	assert.equal(guardRecordedRequest({ ...base, recorded: undefined }), "no-recording");
 	assert.equal(guardRecordedRequest({ ...base, recorded: { ...base.recorded, modelId: "other" } }), "model-changed");
 	assert.equal(
@@ -271,7 +271,7 @@ test("summarizer prompt includes split-turn guidance and compact focus", () => {
 	assert.doesNotMatch(buildSummaryInstruction(), /Additional focus:/);
 });
 
-test("stream parser accepts a stop summary and maps Gufo timings", () => {
+test("stream parser accepts a stop summary and maps Lemonade timings", () => {
 	const state = createSummaryStreamState();
 	for (const line of [
 		`data: ${JSON.stringify({ choices: [{ delta: { content: "## Goal\n" } }] })}`,
@@ -322,7 +322,7 @@ test("stream parser falls back on length, tool calls, errors, and empty text", (
 	}
 });
 
-test("cache and output accounting handle usage details without Gufo timings", () => {
+test("cache and output accounting handle usage details without Lemonade timings", () => {
 	const usage = rawUsageToUsage(
 		{
 			prompt_tokens: 200,
@@ -364,19 +364,19 @@ test("token cap clamps to the context window and builder URL is joined safely", 
 	assert.equal(summaryTokenCap({ maxTokens: 16384, contextWindow: 1_048_576 }, 1000), 16384);
 	assert.equal(summaryTokenCap({ maxTokens: 16384, contextWindow: 5000 }, 3000), 976);
 	assert.equal(summaryTokenCap({ maxTokens: 16384, contextWindow: 5000 }, 4500), null);
-	assert.equal(isTargetModel(GUFO_MODEL), true);
-	assert.equal(isTargetModel({ provider: "gufo", api: "openai-responses" }), false);
+	assert.equal(isTargetModel(LEMONADE_MODEL), true);
+	assert.equal(isTargetModel({ provider: "lemonade", api: "openai-responses" }), false);
 	assert.equal(chatCompletionsUrl("http://host/v1/"), "http://host/v1/chat/completions");
 	assert.equal(chatCompletionsUrl("http://host/v1/chat/completions"), "http://host/v1/chat/completions");
 });
 
-test("stats include cache ratio, fallback reason, and Gufo timings", () => {
+test("stats include cache ratio, fallback reason, and Lemonade timings", () => {
 	const stats = buildCompactionStats({
 		startedAt: 1000,
 		now: 2500,
 		outcome: "ok",
 		reason: "threshold",
-		provider: "gufo",
+		provider: "lemonade",
 		model: "qwen4-35b-a3b",
 		tokensBefore: 250000,
 		fromExtension: true,
@@ -412,7 +412,7 @@ test("stats include cache ratio, fallback reason, and Gufo timings", () => {
 	assert.match(formatCompactionStats(fallback), /fallback: not-target-provider/);
 });
 
-test("Gufo compaction takes over with an asserted request and returns the Pi result", async () => {
+test("Lemonade compaction takes over with an asserted request and returns the Pi result", async () => {
 	const server = await startServer((_req, res, body) => {
 		const parsed = JSON.parse(body) as Record<string, unknown>;
 		assert.equal(parsed.stream, true);
@@ -495,7 +495,7 @@ test("pre-aborted compaction cancels cleanly", async () => {
 	assert.deepEqual(result, { cancel: true });
 });
 
-test("non-Gufo and failed compactions are still measured with fallback reasons", async () => {
+test("non-Lemonade and failed compactions are still measured with fallback reasons", async () => {
 	const { call, entries } = fakePi();
 	const { ctx } = fakeContext({
 		model: { provider: "opencode", id: "model", api: "openai-completions", baseUrl: "http://unused", maxTokens: 4096, contextWindow: 100000 },

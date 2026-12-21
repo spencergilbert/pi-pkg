@@ -3,12 +3,12 @@
  *
  * Reuses the provider prompt cache for compaction summaries, and measures
  * every compaction regardless of provider. Currently the takeover targets
- * Gufo over `openai-completions`; all other models fall through to Pi's
+ * Lemonade over `openai-completions`; all other models fall through to Pi's
  * default compaction while still getting timing/cache statistics.
  *
- * On Gufo, Pi's default compaction misses the cache because it changes the
+ * On Lemonade, Pi's default compaction misses the cache because it changes the
  * system prompt and repacks the conversation into one user message. This
- * extension records the last real Gufo request body, then at compaction time
+ * extension records the last real Lemonade request body, then at compaction time
  * clones it, appends one summary instruction, sets `cache_capture: false`, and
  * sends it directly so the cached prefix is preserved without writing new
  * checkpoints from the one-off summary. Every guard, HTTP/stream error,
@@ -16,7 +16,7 @@
  * compaction; Esc cancels the in-flight request.
  *
  * Measurements are written as hidden `compaction-stats` session entries for
- * every compaction, including fallback and non-Gufo runs. There is no TUI
+ * every compaction, including fallback and non-Lemonade runs. There is no TUI
  * output; review the entries after the fact to evaluate success.
  *
  * Inspired by [jagdeepsinghdev/pi-prefix-cache-compaction
@@ -44,7 +44,7 @@ import type {
 	SessionCompactFailedEvent,
 } from "@earendil-works/pi-coding-agent";
 
-const TARGET_PROVIDER = "gufo";
+const TARGET_PROVIDER = "lemonade";
 const TARGET_API = "openai-completions";
 export const STATS_ENTRY_TYPE = "compaction-stats";
 export const IDLE_TIMEOUT_MS = 20 * 60 * 1000;
@@ -88,7 +88,7 @@ const SPLIT_TURN_NOTE = `Note: the conversation may end partway through an ongoi
 type CompactionReason = "manual" | "threshold" | "overflow";
 type Outcome = "ok" | "failed" | "aborted";
 
-export interface RawGufoTimings {
+export interface RawLemonadeTimings {
 	cache_n?: number;
 	prompt_n?: number;
 }
@@ -114,7 +114,7 @@ interface PendingCompaction {
 	tokensBefore: number;
 	fallbackReason?: string;
 	usage?: Usage;
-	timings?: RawGufoTimings;
+	timings?: RawLemonadeTimings;
 }
 
 export interface CompactionStats {
@@ -349,7 +349,7 @@ export interface SummaryStreamState {
 	finishReason: string | null;
 	toolCall: boolean;
 	usage: Record<string, unknown> | null;
-	timings: RawGufoTimings | null;
+	timings: RawLemonadeTimings | null;
 	done: boolean;
 	error?: string;
 }
@@ -406,7 +406,7 @@ export function feedSseLine(state: SummaryStreamState, rawLine: string): void {
 
 export function rawUsageToUsage(
 	rawUsage: Record<string, unknown> | null,
-	timings: RawGufoTimings | null,
+	timings: RawLemonadeTimings | null,
 ): Usage {
 	const promptDetails = isRecord(rawUsage?.prompt_tokens_details) ? rawUsage.prompt_tokens_details : undefined;
 	const completionDetails = isRecord(rawUsage?.completion_tokens_details)
@@ -440,7 +440,7 @@ export function rawUsageToUsage(
 }
 
 export type SummaryResult =
-	| { ok: true; text: string; usage?: Usage; timings?: RawGufoTimings }
+	| { ok: true; text: string; usage?: Usage; timings?: RawLemonadeTimings }
 	| { ok: false; reason: string };
 
 export function extractSummaryResult(state: SummaryStreamState): SummaryResult {
@@ -472,7 +472,7 @@ export interface CompactionStatsInput {
 	fromExtension: boolean;
 	fallbackReason?: string;
 	usage?: Usage;
-	timings?: RawGufoTimings;
+	timings?: RawLemonadeTimings;
 	error?: string;
 }
 
@@ -532,10 +532,10 @@ export function formatCompactionStats(stats: CompactionStats): string {
 	const hit = stats.usage
 		? `${formatCount(stats.usage.cacheRead)}/${formatCount(stats.usage.promptTokens)} (${(stats.usage.cacheHitRatio * 100).toFixed(1)}%)`
 		: "n/a";
-	const gufo =
+	const timingNote =
 		stats.timings !== undefined ? ` · cache_n=${stats.timings.cacheN} prompt_n=${stats.timings.promptN}` : "";
 	const error = stats.error ? ` · ${stats.error}` : "";
-	return `${status} ${formatDuration(stats.durationMs)} · ${stats.reason} · ${model} · ${source} · ${formatCount(stats.tokensBefore)} before · cache ${hit}${gufo}${error}`;
+	return `${status} ${formatDuration(stats.durationMs)} · ${stats.reason} · ${model} · ${source} · ${formatCount(stats.tokensBefore)} before · cache ${hit}${timingNote}${error}`;
 }
 
 export function chatCompletionsUrl(baseUrl: string): string {
@@ -566,7 +566,7 @@ function buildRequestHeaders(
 }
 
 type PostSummaryResult =
-	| { kind: "summary"; text: string; usage?: Usage; timings?: RawGufoTimings }
+	| { kind: "summary"; text: string; usage?: Usage; timings?: RawLemonadeTimings }
 	| { kind: "fallback"; reason: string }
 	| { kind: "cancel" };
 
@@ -725,7 +725,7 @@ type TakeoverResult =
 	| {
 			kind: "compaction";
 			compaction: NonNullable<SessionBeforeCompactResult["compaction"]>;
-			timings?: RawGufoTimings;
+			timings?: RawLemonadeTimings;
 	  }
 	| { kind: "cancel" }
 	| { kind: "fallback"; reason: string };
