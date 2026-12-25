@@ -8,6 +8,7 @@ Personal [Pi](https://pi.dev) package — extensions, skills, prompts, and theme
 - [compaction.ts](./extensions/compaction.ts) - reuses the provider prompt cache for compaction summaries and measures every compaction.
 - [index](./extensions/index/README.md) - outlines a source file's imports, types, signatures, and line ranges before targeted reads.
 - [loop](./extensions/loop/index.ts) - durable request contract with criteria, evidence, and a keep-going loop until human review.
+- [memory](./extensions/memory/README.md) - project-scoped notes with tags, search, safe replacement, and a view/edit/delete picker.
 - [notify.ts](./extensions/notify.ts) - sends a native terminal notification (OSC 777) when Pi settles, naming the session and a snippet of the final response.
 - [review](./extensions/review/index.ts) - reviews the change set since a baseline in a separate, read-only process, against what was asked.
 

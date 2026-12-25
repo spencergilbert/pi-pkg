@@ -50,6 +50,13 @@ extensions/index/
   initial Go/JavaScript/TypeScript/TSX/Python/Bash extractors, line-range
   formatting and caps, and explicit fallback errors.
 
+extensions/memory/
+  Derived from tontinton/maki (MIT):
+  https://github.com/tontinton/maki/blob/main/plugins/memory/init.lua
+  Modified: rewritten as an extension-only TypeScript memory tool and picker;
+  one Markdown file per note with frontmatter, atomic writes, size-reporting
+  replace guard, append action, and no branch-rollback storage.
+
 skills/github/SKILL.md
   Derived from mitsuhiko/agent-stuff (Apache-2.0):
   https://github.com/mitsuhiko/agent-stuff/blob/main/skills/github/SKILL.md
