@@ -4,6 +4,7 @@ Personal [Pi](https://pi.dev) package — extensions, skills, prompts, and theme
 
 ## Extensions
 
+- [bash](./extensions/bash/README.md) - guides bash toward shell work and nudges plain file commands toward active read/grep tools.
 - [checkpoint.ts](./extensions/checkpoint.ts) - snapshots the working copy at the start of each prompt and restores file contents on /tree navigation.
 - [compaction.ts](./extensions/compaction.ts) - reuses the provider prompt cache for compaction summaries and measures every compaction.
 - [index](./extensions/index/README.md) - outlines a source file's imports, types, signatures, and line ranges before targeted reads.

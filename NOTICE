@@ -57,6 +57,13 @@ extensions/memory/
   one Markdown file per note with frontmatter, atomic writes, size-reporting
   replace guard, append action, and no branch-rollback storage.
 
+extensions/bash/
+  Derived from tontinton/maki (MIT):
+  https://github.com/tontinton/maki/blob/main/plugins/bash/init.lua
+  Modified: prompt snippet/guideline override delegating to Pi's
+  createBashTool; conservative active-tool file detector limited to read/grep;
+  post-call note preserving details, structuredContent, and isError.
+
 skills/github/SKILL.md
   Derived from mitsuhiko/agent-stuff (Apache-2.0):
   https://github.com/mitsuhiko/agent-stuff/blob/main/skills/github/SKILL.md
