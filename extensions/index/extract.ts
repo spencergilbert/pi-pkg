@@ -36,9 +36,9 @@ function compact(text: string): string {
 	return text.replace(/\s+/g, " ").trim();
 }
 
-/** Byte-accurate slice: tree-sitter indices are UTF-8 byte offsets. */
-function bytesBetween(source: Buffer, start: number, end: number): string {
-	return source.subarray(start, Math.max(start, end)).toString("utf8");
+/** Slice by tree-sitter's UTF-16 code-unit offsets, matching JS strings. */
+function bytesBetween(source: string, start: number, end: number): string {
+	return source.slice(start, Math.max(start, end));
 }
 
 function lineRange(node: Node): { startLine: number; endLine: number } {
@@ -59,7 +59,7 @@ function prefixText(prefix: string, text: string): string {
 	return prefix ? `${prefix} ${text}` : text;
 }
 
-function beforeField(source: Buffer, node: Node, field: string): string {
+function beforeField(source: string, node: Node, field: string): string {
 	const end = node.childForFieldName(field);
 	const text = end ? bytesBetween(source, node.startIndex, end.startIndex) : node.text;
 	return compact(text).replace(/:\s*$/, "");
@@ -88,7 +88,7 @@ interface TsDeclaration {
 	prefix: string;
 }
 
-function unwrapTs(node: Node, source: Buffer): TsDeclaration {
+function unwrapTs(node: Node, source: string): TsDeclaration {
 	if (node.type !== "export_statement") return { node, prefix: "" };
 	const declaration = node.childForFieldName("declaration");
 	if (declaration) {
@@ -100,11 +100,11 @@ function unwrapTs(node: Node, source: Buffer): TsDeclaration {
 	return { node, prefix: "" };
 }
 
-function tsSignatureBeforeBody(source: Buffer, node: Node): string {
+function tsSignatureBeforeBody(source: string, node: Node): string {
 	return beforeField(source, node, "body");
 }
 
-function extractClassMembers(body: Node, source: Buffer): SkeletonItem[] {
+function extractClassMembers(body: Node, source: string): SkeletonItem[] {
 	const children: SkeletonItem[] = [];
 	for (const child of contentChildren(body)) {
 		if (child.type === "method_definition" || child.type === "method_signature" || child.type === "abstract_method_signature") {
@@ -117,12 +117,12 @@ function extractClassMembers(body: Node, source: Buffer): SkeletonItem[] {
 	return children;
 }
 
-function extractInterfaceMembers(body: Node, source: Buffer): SkeletonItem[] {
+function extractInterfaceMembers(body: Node, source: string): SkeletonItem[] {
 	void source;
 	return contentChildren(body).map((child) => item(child, compact(child.text)));
 }
 
-function extractTsVariables(decl: Node, prefix: string, source: Buffer, skeleton: Skeleton): void {
+function extractTsVariables(decl: Node, prefix: string, source: string, skeleton: Skeleton): void {
 	const declarators = contentChildren(decl).filter((child) => child.type === "variable_declarator");
 	if (declarators.length === 0) {
 		skeleton.constants.push(item(decl, prefixText(prefix, compact(decl.text))));
@@ -143,7 +143,7 @@ function extractTsVariables(decl: Node, prefix: string, source: Buffer, skeleton
 	}
 }
 
-function extractTypeScript(root: Node, source: Buffer): Skeleton {
+function extractTypeScript(root: Node, source: string): Skeleton {
 	const skeleton = emptySkeleton();
 	for (const top of contentChildren(root)) {
 		if (top.type === "import_statement") {
@@ -215,7 +215,7 @@ function unwrapPython(node: Node): PythonDeclaration | null {
 	return null;
 }
 
-function pythonFunctionText(declaration: PythonDeclaration, source: Buffer): string {
+function pythonFunctionText(declaration: PythonDeclaration, source: string): string {
 	const body = declaration.definition.childForFieldName("body");
 	let signature = compact(
 		bytesBetween(source, declaration.definition.startIndex, body ? body.startIndex : declaration.definition.endIndex),
@@ -238,7 +238,7 @@ function pythonConstName(assignment: Node): string | null {
 	return /^[A-Z][A-Z0-9_]*$/.test(name) ? name : null;
 }
 
-function extractPythonClassMembers(body: Node, source: Buffer): SkeletonItem[] {
+function extractPythonClassMembers(body: Node, source: string): SkeletonItem[] {
 	const children: SkeletonItem[] = [];
 	for (const child of contentChildren(body)) {
 		if (child.type === "function_definition" || child.type === "decorated_definition") {
@@ -256,7 +256,7 @@ function extractPythonClassMembers(body: Node, source: Buffer): SkeletonItem[] {
 	return children;
 }
 
-function extractPython(root: Node, source: Buffer): Skeleton {
+function extractPython(root: Node, source: string): Skeleton {
 	const skeleton = emptySkeleton();
 	for (const top of contentChildren(root)) {
 		if (top.type === "import_statement" || top.type === "import_from_statement") {
@@ -297,12 +297,12 @@ function extractPython(root: Node, source: Buffer): Skeleton {
 
 // ── Go ───────────────────────────────────────────────────────────────────────
 
-function goSignature(source: Buffer, node: Node): string {
+function goSignature(source: string, node: Node): string {
 	const body = node.childForFieldName("body");
 	return compact(bytesBetween(source, node.startIndex, body ? body.startIndex : node.endIndex));
 }
 
-function extractGoTypeSpec(spec: Node, source: Buffer, skeleton: Skeleton): void {
+function extractGoTypeSpec(spec: Node, source: string, skeleton: Skeleton): void {
 	if (spec.type === "type_alias") {
 		skeleton.types.push(item(spec, `type ${compact(spec.text)}`));
 		return;
@@ -326,7 +326,7 @@ function extractGoTypeSpec(spec: Node, source: Buffer, skeleton: Skeleton): void
 	skeleton.types.push(item(spec, `type ${compact(spec.text)}`));
 }
 
-function extractGo(root: Node, source: Buffer): Skeleton {
+function extractGo(root: Node, source: string): Skeleton {
 	const skeleton = emptySkeleton();
 	for (const top of contentChildren(root)) {
 		if (top.type === "import_declaration") {
@@ -386,7 +386,7 @@ function extractBash(root: Node): Skeleton {
 	return skeleton;
 }
 
-export function extractSkeleton(root: Node, source: Buffer, language: LanguageId): Skeleton {
+export function extractSkeleton(root: Node, source: string, language: LanguageId): Skeleton {
 	switch (language) {
 		case "go":
 			return extractGo(root, source);

@@ -98,6 +98,15 @@ test("Bash fixture returns functions and uppercase/exported assignments", async 
 	assert.match(result.text, /LOG_DIR="\/var\/log" \[4\]/);
 });
 
+test("unicode before a declaration does not shift UTF-16 source ranges", async () => {
+	const result = await indexFile(join(fixtures, "unicode.ts"));
+	assert.equal(result.ok, true);
+	if (!result.ok) return;
+	assert.match(result.text, /export interface AfterUnicode \[3-5\]/);
+	assert.match(result.text, /export async function afterUnicode\(value: string\): Promise<string> \[6-8\]/);
+	assert.doesNotMatch(result.text, /\} exp/);
+});
+
 test("unsupported, missing, directory, binary, oversized, and syntax-error files fall back cleanly", async () => {
 	const dir = await mkdtemp(join(tmpdir(), "pi-index-test-"));
 	try {

@@ -99,7 +99,6 @@ export async function indexSource(
 ): Promise<IndexSourceResult> {
 	const tree = await parseSourceTree(source, language);
 	try {
-		const buffer = Buffer.from(source, "utf8");
 		const hasError = tree.rootNode.hasError;
 		if (hasError) {
 			return {
@@ -108,7 +107,7 @@ export async function indexSource(
 				hasError: true,
 			};
 		}
-		const skeleton = extractSkeleton(tree.rootNode, buffer, language);
+		const skeleton = extractSkeleton(tree.rootNode, source, language);
 		const rendered = renderSkeleton(skeleton, options);
 		return { ...rendered, hasError: false };
 	} finally {
