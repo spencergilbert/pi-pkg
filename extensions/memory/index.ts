@@ -209,6 +209,8 @@ export default function memoryExtension(pi: ExtensionAPI) {
 							details: deleted,
 						};
 					}
+					default:
+						throw new MemoryError("invalid_input", `Unknown action: ${String(params.action)}.`);
 				}
 			} catch (error) {
 				return failure(error);
