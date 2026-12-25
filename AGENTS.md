@@ -2,11 +2,7 @@
 
 ## Commit format
 
-Use `[type/name] Message` format for commits:
-
-- `[extensions/goal] Add a token budget to goal continuation`
-- `[skills/shell] Add shell skill`
-- `[themes/catppuccin] Tweak accent color`
+Use `[type/name] Message` format for commits, for example `[extensions/index] Add a parser` or `[skills/commit] Tighten message matching`.
 
 ## README
 
@@ -93,30 +89,7 @@ npm test            # node --test over the pure modules in test/
 ```
 
 Tests live in `test/` rather than next to the extension: Pi only discovers the
-paths declared in `package.json`, so they are never loaded as extensions, and
-the `files` list keeps them out of any npm tarball. A git source still clones
-them, but they stay inert and small; the alternative — not committing them —
-means CI cannot run them.
-
-Type declarations come from this repo's own `node_modules`. `package-lock.json`
-is committed even though every Pi package is a `"*"` peer: the peers say what
-consumers need, the lock says which release the extensions were typechecked
-against, and CI installs from it with `npm ci`. Pi's standalone binary ships no
-`.d.ts` and the installed git copy under `~/.config/pi/git/` has no
-`node_modules`, so `pi update --extensions` never refreshes types — after Pi
-itself updates, run `npm update` (`npm install` alone respects the lockfile and
-stays stale) and commit the lockfile together with a passing typecheck.
-
-## CI
-
-Pipelines run on `spindle.tangled.sh`, which is already selected for this
-repository:
-
-- `.tangled/workflows/ci.yml` — `npm ci`, `npm run typecheck`, and `npm test` on
-  pushes to `main` and on pull requests targeting it.
-- `.tangled/workflows/canary.yml` — weekly `npm update` plus typecheck and tests
-  against the newest Pi release. Green means the lockfile can move; red means a
-  Pi release broke the extension API, so fix the extensions before upgrading.
+paths declared in `package.json`, so they are never loaded as extensions.
 
 ## Distribution
 
@@ -128,6 +101,3 @@ no publish workflow: do not publish it to npm.
 when its `version` field increases, so bump both together when a change should
 surface in Pi's update notes.
 
-## Pi documentation
-
-Before customizing or extending Pi itself — extensions, skills, prompt templates, themes, TUI components, keybindings, packages, the SDK — read Pi's docs instead of working from memory or guessing at APIs. Pages are hosted at `https://pi.dev/docs/latest/<page>` (e.g. `.../latest/skills` for skill creation) and ship bundled with the installed binary: resolve `docs/<page>.md` and `examples/` under Pi's install directory, found via `dirname "$(readlink -f "$(command -v pi)")"`. Follow a page's cross-references before implementing, and treat upstream docs as authoritative over the conventions here.
