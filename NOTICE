@@ -43,6 +43,13 @@ extensions/loop/
   approval, pause, and stop gates instead of token meters; session entries are
   mirrored to a per-loop directory.
 
+extensions/index/
+  Derived from tontinton/maki (MIT):
+  https://github.com/tontinton/maki/blob/main/plugins/index/indexer.lua
+  Modified: rewritten as an extension-only TypeScript tool on web-tree-sitter;
+  initial Go/JavaScript/TypeScript/TSX/Python/Bash extractors, line-range
+  formatting and caps, and explicit fallback errors.
+
 skills/github/SKILL.md
   Derived from mitsuhiko/agent-stuff (Apache-2.0):
   https://github.com/mitsuhiko/agent-stuff/blob/main/skills/github/SKILL.md

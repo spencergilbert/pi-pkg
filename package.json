@@ -55,5 +55,9 @@
   "devDependencies": {
     "typescript": "^7.0.2",
     "@types/node": "^26.6.4"
+  },
+  "dependencies": {
+    "tree-sitter-wasms": "^0.1.13",
+    "web-tree-sitter": "^0.25.10"
   }
 }
