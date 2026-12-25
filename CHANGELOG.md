@@ -1,6 +1,6 @@
 # Changelog
 
-All notable changes to pi-pkg are documented here. Versions match the Git tags.
+All notable changes to pi-pkg are documented here. Versions match `package.json`.
 
 ## 0.12.0
 

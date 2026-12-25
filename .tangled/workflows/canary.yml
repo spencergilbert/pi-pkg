@@ -12,7 +12,7 @@ when:
 engine: "microvm"
 image: "nixos"
 dependencies:
-  - nodejs_24
+  - nodejs_26
 
 steps:
   - name: "Install dependencies"

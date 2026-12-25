@@ -99,5 +99,7 @@ no publish workflow: do not publish it to npm.
 
 `version` and `CHANGELOG.md` still matter because Pi shows a package's changelog
 when its `version` field increases, so bump both together when a change should
-surface in Pi's update notes.
+surface in Pi's update notes. Git tags are optional release markers for pinned
+installs, created by the agent when a release is requested; they are not
+required for normal git installs.
 
