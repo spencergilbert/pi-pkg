@@ -2,6 +2,11 @@
 
 All notable changes to pi-pkg are documented here. Versions match `package.json`.
 
+## 0.13.0
+
+* Added the `question` extension: a model-only `ask_user` tool adapting Pi's questionnaire UI with single-select options and descriptions, free-text Other, multi-question tabs, and an explicit Submit step. It validates question IDs/options, runs sequentially and only in the TUI, returns structured answer details, and is stripped from subagent children.
+* Corrected MIT copyright lines in existing third-party credit and NOTICE entries.
+
 ## 0.12.0
 
 * Added the `subagent` extension: ports Pi's subagent example into modular discovery, roster, runner, session, usage, and UI pieces while preserving single, parallel, and chain modes, foreground execution, and SIGTERM/SIGKILL aborts. Bundled `explorer` runs read-only with `read,grep,find,ls,index` on `deepseek/deepseek-flash` at `low`. Active agents are listed in a capped roster; project agents load only when trusted. Children get persistent, identifiable sessions under `<session base>/subagent/` with `sessionId`/`sessionFile` in details, single-mode resume counts only new usage, parent usage is recorded once per provider/model/task via `pi.appendUsage`, `PI_SUBAGENT_DEPTH` blocks recursion (fixed max depth 1; no nesting in phase 1), and effective child tools are capped to the parent's active tools with MCP disabled when unreachable.

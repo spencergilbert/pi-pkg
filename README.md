@@ -11,6 +11,7 @@ Personal [Pi](https://pi.dev) package — extensions, skills, prompts, and theme
 - [loop](./extensions/loop/index.ts) - durable request contract with criteria, evidence, and a keep-going loop until human review.
 - [memory](./extensions/memory/README.md) - project-scoped notes with tags, search, safe replacement, and a view/edit/delete picker.
 - [notify.ts](./extensions/notify.ts) - sends a native terminal notification (OSC 777) when Pi settles, naming the session and a snippet of the final response.
+- [question](./extensions/question/README.md) - lets the model ask structured single-select questions with descriptions, free-text Other, and tabbed Submit.
 - [review](./extensions/review/index.ts) - reviews the change set since a baseline in a separate, read-only process, against what was asked.
 - [subagent](./extensions/subagent/README.md) - delegates isolated tasks to bundled, user, or trusted project agents with persistent sessions, resume, usage accounting, and a depth guard.
 

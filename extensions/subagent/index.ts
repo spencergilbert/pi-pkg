@@ -3,9 +3,10 @@
  *
  * Ported and adapted from [earendil-works/pi
  * `examples/extensions/subagent/index.ts`](https://github.com/earendil-works/pi/blob/main/packages/coding-agent/examples/extensions/subagent/index.ts)
- * (MIT) — modularized into inbound discovery, roster, runner, session, usage,
- * and UI pieces; added bundled agents, persistent child sessions and resume,
- * parent usage accounting, a depth guard, and a parent-active tool ceiling.
+ * (MIT, Copyright (c) 2026 Earendil Inc.) — modularized into inbound discovery,
+ * roster, runner, session, usage, and UI pieces; added bundled agents,
+ * persistent child sessions and resume, parent usage accounting, a depth guard,
+ * and a parent-active tool ceiling.
  *
  * Modes (foreground only):
  *   single:   { agent, task }                    (+ resume: "<session file|id>")

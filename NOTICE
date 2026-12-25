@@ -12,24 +12,24 @@ extensions/notify.ts
   rather than agent_end.
 
 extensions/compaction.ts
-  Inspired by jagdeepsinghdev/pi-prefix-cache-compaction (MIT):
+  Inspired by jagdeepsinghdev/pi-prefix-cache-compaction (MIT, Copyright (c) 2026 jagdeep Singh):
   https://github.com/jagdeepsinghdev/pi-prefix-cache-compaction/blob/master/src/core.ts
   Modified: Gufo-specific request reuse and assertions, streaming SSE summary
   parsing, fallback guards, measurement entries/notifications, and Pi file
   list/details handling.
-  Inspired by yuan-/pi-kvc (MIT):
+  Inspired by yuan-/pi-kvc (MIT, Copyright (c) 2026 yuan-):
   https://github.com/yuan-/pi-kvc/blob/main/kvc.ts
   Modified: single-file extension shape, automatic compaction takeover, and
   Gufo-specific cache controls instead of a /kvc command.
 
 extensions/checkpoint.ts
-  Derived from manojlds/pi-jj (MIT):
+  Derived from manojlds/pi-jj (MIT, Copyright (c) 2026 manojlds):
   https://github.com/manojlds/pi-jj/blob/main/src/runtime.ts
   Modified: trimmed to a /tree-only file restore (no init/deinit, no
   stacked-PR flow, no operation-restore undo, no settings, no status bar);
   session-entry persistence keyed to the nearest user entry; restore entries
   recorded in the session log for inspection.
-  Derived from earendil-works/pi (MIT):
+  Derived from earendil-works/pi (MIT, Copyright (c) 2026 Earendil Inc.):
   https://github.com/earendil-works/pi/blob/main/packages/coding-agent/examples/extensions/git-checkpoint.ts
   Modified: git stash capture/apply replaced with jj auto-snapshot capture
   (commit_id) and jj restore; checkpoints persisted as session entries
@@ -44,36 +44,43 @@ extensions/loop/
   mirrored to a per-loop directory.
 
 extensions/index/
-  Derived from tontinton/maki (MIT):
+  Derived from tontinton/maki (MIT, Copyright (c) 2026 Tony Solomonik):
   https://github.com/tontinton/maki/blob/main/plugins/index/indexer.lua
   Modified: rewritten as an extension-only TypeScript tool on web-tree-sitter;
   initial Go/JavaScript/TypeScript/TSX/Python/Bash extractors, line-range
   formatting and caps, and explicit fallback errors.
 
 extensions/memory/
-  Derived from tontinton/maki (MIT):
+  Derived from tontinton/maki (MIT, Copyright (c) 2026 Tony Solomonik):
   https://github.com/tontinton/maki/blob/main/plugins/memory/init.lua
   Modified: rewritten as an extension-only TypeScript memory tool and picker;
   one Markdown file per note with frontmatter, atomic writes, size-reporting
   replace guard, append action, and no branch-rollback storage.
 
 extensions/bash/
-  Derived from tontinton/maki (MIT):
+  Derived from tontinton/maki (MIT, Copyright (c) 2026 Tony Solomonik):
   https://github.com/tontinton/maki/blob/main/plugins/bash/init.lua
   Modified: prompt snippet/guideline override delegating to Pi's
   createBashTool; conservative active-tool file detector limited to read/grep;
   post-call note preserving details, structuredContent, and isError.
 
 extensions/subagent/
-  Derived from earendil-works/pi (MIT):
+  Derived from earendil-works/pi (MIT, Copyright (c) 2026 Earendil Inc.):
   https://github.com/earendil-works/pi/blob/main/packages/coding-agent/examples/extensions/subagent/index.ts
   Modified: modularized into discovery, roster, runner, session, usage, and
   UI modules; added persistent child sessions and resume, parent usage
   accounting, a depth guard, bundled agents, and a parent-active tool ceiling.
-  Derived from earendil-works/pi (MIT):
+  Derived from earendil-works/pi (MIT, Copyright (c) 2026 Earendil Inc.):
   https://github.com/earendil-works/pi/blob/main/packages/coding-agent/examples/extensions/subagent/agents.ts
   Modified: added bundled agents, optional thinking, and trust-gated project
   discovery.
+
+extensions/question/
+  Derived from earendil-works/pi (MIT, Copyright (c) 2026 Earendil Inc.):
+  https://github.com/earendil-works/pi/blob/main/packages/coding-agent/examples/extensions/questionnaire.ts
+  Modified: hardened into a model-only ask_user tool with injected
+  keybindings, focused inline editor and width-safe rendering, blocked
+  question status, input validation, abort handling, and subagent stripping.
 
 skills/github/SKILL.md
   Derived from mitsuhiko/agent-stuff (Apache-2.0):

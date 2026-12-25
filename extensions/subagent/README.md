@@ -89,8 +89,8 @@ parallel tasks. Per-task totals stay in tool details for the renderer.
 ## Limits and guards
 
 - **Tool ceiling**: a child's effective tools are the intersection of its
-  declared tools and the parent session's active tools, with `subagent`
-  stripped. It can never gain a tool the parent does not have active. When the
+  declared tools and the parent session's active tools, with `subagent` and
+  `ask_user` stripped. It can never gain a tool the parent does not have active. When the
   effective set contains no `codemode`, `tool_search`, or MCP/resource tool,
   the child is spawned with `--no-mcp` so MCP cannot auto-activate extra reach.
   Requested tools unavailable in the parent are dropped and listed in
@@ -117,6 +117,6 @@ parallel tasks. Per-task totals stay in tool details for the renderer.
 
 ## Credits
 
-Derived from [earendil-works/pi `packages/coding-agent/examples/extensions/subagent/index.ts`](https://github.com/earendil-works/pi/blob/main/packages/coding-agent/examples/extensions/subagent/index.ts) (MIT) — modularized into discovery, roster, runner, session, usage, and UI modules; added persistent child sessions and resume, parent usage accounting, a depth guard, bundled agents, and a parent-active tool ceiling.
+Derived from [earendil-works/pi `packages/coding-agent/examples/extensions/subagent/index.ts`](https://github.com/earendil-works/pi/blob/main/packages/coding-agent/examples/extensions/subagent/index.ts) (MIT, Copyright (c) 2026 Earendil Inc.) — modularized into discovery, roster, runner, session, usage, and UI modules; added persistent child sessions and resume, parent usage accounting, a depth guard, bundled agents, and a parent-active tool ceiling.
 
-Derived from [earendil-works/pi `packages/coding-agent/examples/extensions/subagent/agents.ts`](https://github.com/earendil-works/pi/blob/main/packages/coding-agent/examples/extensions/subagent/agents.ts) (MIT) — added bundled agents, optional `thinking`, and trust-gated project discovery.
+Derived from [earendil-works/pi `packages/coding-agent/examples/extensions/subagent/agents.ts`](https://github.com/earendil-works/pi/blob/main/packages/coding-agent/examples/extensions/subagent/agents.ts) (MIT, Copyright (c) 2026 Earendil Inc.) — added bundled agents, optional `thinking`, and trust-gated project discovery.

@@ -23,12 +23,13 @@
  * unchanged.
  *
  * Derived from [manojlds/pi-jj `src/runtime.ts`](https://github.com/manojlds/pi-jj/blob/main/src/runtime.ts)
- * (MIT) — the checkpoint capture/persist/restore pattern, trimmed to a /tree-only
- * file restore with no settings, status bar, or stacked-PR flow.
+ * (MIT, Copyright (c) 2026 manojlds) — the checkpoint capture/persist/restore
+ * pattern, trimmed to a /tree-only file restore with no settings, status bar, or
+ * stacked-PR flow.
  * Also adapted from [earendil-works/pi
  * `examples/extensions/git-checkpoint.ts`](https://github.com/earendil-works/pi/blob/main/packages/coding-agent/examples/extensions/git-checkpoint.ts)
- * (MIT) — the turn-start snapshot and navigation-time restore skeleton, ported
- * from git stash to jj.
+ * (MIT, Copyright (c) 2026 Earendil Inc.) — the turn-start snapshot and
+ * navigation-time restore skeleton, ported from git stash to jj.
  */
 
 import type { ExtensionAPI, ExtensionContext } from "@earendil-works/pi-coding-agent";

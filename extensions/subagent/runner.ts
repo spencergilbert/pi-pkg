@@ -132,20 +132,23 @@ export interface EffectiveTools {
 	dropped: string[];
 }
 
+const CHILD_STRIPPED_TOOLS = new Set(["subagent", "ask_user"]);
+
 /**
- * Intersect an agent's tool list with the parent's active tools. `subagent` is
- * always stripped so a child never gets the delegation tool from its parent.
+ * Intersect an agent's tool list with the parent's active tools. `subagent` and
+ * `ask_user` are always stripped: children cannot delegate further and cannot
+ * show an interactive question UI in non-TUI child sessions.
  */
 export function effectiveChildTools(
 	agentTools: string[] | undefined,
 	parentActiveTools: string[],
 ): EffectiveTools {
-	const parent = parentActiveTools.filter((name) => name !== "subagent");
+	const parent = parentActiveTools.filter((name) => !CHILD_STRIPPED_TOOLS.has(name));
 	const available = new Set(parent);
 	if (!agentTools) {
 		return { effective: parent, dropped: [] };
 	}
-	const requested = agentTools.filter((name) => name !== "subagent");
+	const requested = agentTools.filter((name) => !CHILD_STRIPPED_TOOLS.has(name));
 	const effective: string[] = [];
 	const dropped: string[] = [];
 	for (const name of requested) {

@@ -8,7 +8,8 @@
  *
  * Derived from [earendil-works/pi
  * `examples/extensions/subagent/agents.ts`](https://github.com/earendil-works/pi/blob/main/packages/coding-agent/examples/extensions/subagent/agents.ts)
- * (MIT) — added bundled agents, `thinking`, and trust-gated project discovery.
+ * (MIT, Copyright (c) 2026 Earendil Inc.) — added bundled agents, `thinking`,
+ * and trust-gated project discovery.
  */
 
 import * as fs from "node:fs";

@@ -31,27 +31,32 @@ test("bundled explorer is read-only with the explicit cheap model and low thinki
 	assert.equal(agent.model, "deepseek/deepseek-flash");
 	assert.equal(agent.thinking, "low");
 	assert.deepEqual(agent.tools, ["read", "grep", "find", "ls", "index"]);
-	for (const forbidden of ["bash", "edit", "write", "codemode", "memory", "subagent"]) {
+	for (const forbidden of ["bash", "edit", "write", "codemode", "memory", "subagent", "ask_user"]) {
 		assert.equal(agent.tools?.includes(forbidden), false);
 	}
 });
 
-test("effective child tools are capped to the parent's active tools and strip subagent", () => {
+test("effective child tools are capped to the parent's active tools and strip subagent and ask_user", () => {
 	const agent = explorer();
-	const fullParent = ["read", "bash", "edit", "write", "grep", "find", "ls", "index", "subagent"];
+	const fullParent = ["read", "bash", "edit", "write", "grep", "find", "ls", "index", "subagent", "ask_user"];
 	assert.deepEqual(effectiveChildTools(agent.tools, fullParent), {
 		requested: ["read", "grep", "find", "ls", "index"],
 		effective: ["read", "grep", "find", "ls", "index"],
 		dropped: [],
 	});
 
-	const narrowParent = ["read", "grep", "bash", "subagent"];
+	const narrowParent = ["read", "grep", "bash", "subagent", "ask_user"];
 	const capped = effectiveChildTools(agent.tools, narrowParent);
 	assert.deepEqual(capped.effective, ["read", "grep"]);
 	assert.deepEqual(capped.dropped, ["find", "ls", "index"]);
 
-	assert.deepEqual(effectiveChildTools(undefined, ["read", "subagent", "codemode"]), {
+	assert.deepEqual(effectiveChildTools(undefined, ["read", "subagent", "ask_user", "codemode"]), {
 		effective: ["read", "codemode"],
+		dropped: [],
+	});
+	assert.deepEqual(effectiveChildTools(["read", "ask_user"], ["read", "ask_user", "subagent"]), {
+		requested: ["read", "ask_user"],
+		effective: ["read"],
 		dropped: [],
 	});
 	assert.deepEqual(effectiveChildTools(["read", "write", "mcp__srv__x"], ["read", "bash"]), {
