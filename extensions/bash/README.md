@@ -6,9 +6,9 @@ file-management commands — while preserving Pi's built-in bash implementation.
 ## Prompt metadata
 
 The extension registers `bash` again using `createBashTool()`, so execution,
-parameters, output schema, truncation, rendering, temp output files, and
-codemode behavior stay the built-in implementation. It replaces only the
-prompt metadata:
+parameters, output schema, truncation, rendering, temp output files, codemode
+behavior, and the session's configured `shellPath`/`shellCommandPrefix` stay
+intact. It replaces only the prompt metadata:
 
 - The misleading snippet `Execute bash commands (ls, grep, find, etc.)` is
   replaced with `Run git, build, test, process, and file-management commands`.
@@ -30,11 +30,14 @@ active:
 
 Recognized commands:
 
-- `cat`, `head`, `tail`, and `sed -n` (numeric print range only) → `read`.
-- Plain `grep`/`rg` with maki's conservative flag allowlist → `grep`.
+- `cat`, `head`, `tail`, and `sed -n` (numeric print range only) → `read`;
+  numeric flags such as `head -20` are allowed only for `head`/`tail`.
+- Plain `grep`/`rg` with maki's conservative flag allowlist → `grep`;
+  quoted option words are checked as options.
 - `cmd | head`, `head -n N`, and `head -N` limit sinks.
 - Glue that does no file work itself: `echo`, `cd`, comments, bare assignments,
-  and non-writing redirects (including `2>/dev/null`).
+  and non-writing redirects (including `2>/dev/null` and fd duplications such as
+  `2>&1`; write redirects are rejected, with only exact `/dev/null` allowed).
 
 No note is added for real pipelines, write redirects, command or process
 substitutions, heredocs/herestrings, compound blocks/functions, unknown flags,

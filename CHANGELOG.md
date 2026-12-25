@@ -4,7 +4,7 @@ All notable changes to pi-pkg are documented here. Versions match the Git tags.
 
 ## 0.11.0
 
-* Added the `bash` extension: it overrides bash's prompt snippet with generic git/build/test/process/file-management guidance while preserving Pi's built-in bash execution, schema, output, truncation, rendering, codemode behavior, and `PI_*` guideline. A conservative post-call note now points plain `cat`/`head`/`tail`/`sed -n` and `grep`/`rg` commands (including `| head` and simple glue) at an active `read`/`grep` tool; complex shell, write redirects, substitutions, heredocs, blocks, real pipelines, inactive tools, and nested codemode calls are left alone, and result metadata is preserved.
+* Added the `bash` extension: it overrides bash's prompt snippet with generic git/build/test/process/file-management guidance while preserving Pi's built-in bash execution, shell settings, schema, output, truncation, rendering, codemode behavior, and `PI_*` guideline. A conservative post-call note now points plain `cat`/`head`/`tail`/`sed -n` and `grep`/`rg` commands (including `| head` and simple glue) at an active `read`/`grep` tool; complex shell, write redirects, substitutions, heredocs, blocks, real pipelines, inactive tools, and nested codemode calls are left alone, and result metadata is preserved.
 
 ## 0.10.0
 

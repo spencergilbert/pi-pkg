@@ -9,17 +9,18 @@
  * could have used an active `read` or `grep` tool. The command still runs and
  * its output, details, structuredContent, and isError stay intact.
  *
- * Derived from [tontinton/maki
- * `plugins/bash/init.lua`](https://github.com/tontinton/maki/blob/main/plugins/bash/init.lua)
- * (MIT, Copyright (c) 2026 Tony Solomonik) — ported the conservative
- * file-tool allowlist/glue note to a Pi extension that delegates execution to
- * Pi's createBashTool and preserves result metadata.
+ * Behavior, limits, and credits are documented in README.md.
  */
 
 import {
 	createBashTool,
 	isBashToolResult,
+	type AgentToolResult,
+	type AgentToolUpdateCallback,
+	type BashToolDetails,
+	type BashToolInput,
 	type ExtensionAPI,
+	type ExtensionToolContext,
 } from "@earendil-works/pi-coding-agent";
 
 import { bashFileToolNote } from "./detector.ts";
@@ -35,6 +36,21 @@ export default function bashExtension(pi: ExtensionAPI) {
 		...bash,
 		promptSnippet: BASH_PROMPT_SNIPPET,
 		promptGuidelines: [PI_ENV_GUIDELINE, BASH_GUIDELINE],
+		async execute(toolCallId, params, signal, onUpdate, ctx) {
+			const settings = pi.getSettings();
+			const current = createBashTool(ctx.cwd, {
+				shellPath: settings.shellPath,
+				commandPrefix: settings.shellCommandPrefix,
+			});
+			const run = current.execute as unknown as (
+				toolCallId: string,
+				params: BashToolInput,
+				signal: AbortSignal | undefined,
+				onUpdate: AgentToolUpdateCallback<BashToolDetails | undefined> | undefined,
+				ctx: ExtensionToolContext,
+			) => Promise<AgentToolResult<BashToolDetails | undefined>>;
+			return run(toolCallId, params, signal, onUpdate, ctx);
+		},
 	});
 
 	pi.on("tool_result", async (event) => {

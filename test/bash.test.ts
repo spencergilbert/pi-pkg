@@ -23,7 +23,9 @@ test("plain read commands with allowed flags are recognized", async () => {
 	assert.deepEqual(uses(await detectBashFileToolUses("cat -n notes.txt")), ["read:cat"]);
 	assert.deepEqual(uses(await detectBashFileToolUses("head -n 20 notes.txt")), ["read:head"]);
 	assert.deepEqual(uses(await detectBashFileToolUses("head -20 notes.txt")), ["read:head"]);
+	assert.deepEqual(uses(await detectBashFileToolUses("head -5 notes.txt")), ["read:head"]);
 	assert.deepEqual(uses(await detectBashFileToolUses("tail -n 20 notes.txt")), ["read:tail"]);
+	assert.deepEqual(uses(await detectBashFileToolUses("tail -20 notes.txt")), ["read:tail"]);
 	assert.deepEqual(uses(await detectBashFileToolUses('sed -n "1,20p" notes.txt')), ["read:sed"]);
 	assert.deepEqual(uses(await detectBashFileToolUses("sed -n '5p' notes.txt")), ["read:sed"]);
 });
@@ -51,9 +53,18 @@ test("glue commands and non-writing redirects chain only when everything is plai
 	assert.deepEqual(uses(await detectBashFileToolUses("echo ---; grep foo file")), ["grep:grep"]);
 	assert.deepEqual(uses(await detectBashFileToolUses("DIR=x; cat file")), ["read:cat"]);
 	assert.deepEqual(uses(await detectBashFileToolUses("cat file 2>/dev/null")), ["read:cat"]);
+	assert.deepEqual(uses(await detectBashFileToolUses("cat file > /dev/null")), ["read:cat"]);
+	assert.deepEqual(uses(await detectBashFileToolUses("cat file 2>&1")), ["read:cat"]);
+	assert.deepEqual(uses(await detectBashFileToolUses("cat file >&1")), ["read:cat"]);
+	assert.deepEqual(uses(await detectBashFileToolUses("cat file >&-")), ["read:cat"]);
 	assert.deepEqual(uses(await detectBashFileToolUses("cd sub && cat a && grep foo b")), ["read:cat", "grep:grep"]);
 	assert.deepEqual(await detectBashFileToolUses("cd sub && cargo test && cat file"), []);
 	assert.deepEqual(await detectBashFileToolUses("cat file > out"), []);
+	assert.deepEqual(await detectBashFileToolUses("cat file >> out"), []);
+	assert.deepEqual(await detectBashFileToolUses("cat file >& out"), []);
+	assert.deepEqual(await detectBashFileToolUses("cat file &> out"), []);
+	assert.deepEqual(await detectBashFileToolUses("cat file > ./dev/null"), []);
+	assert.deepEqual(await detectBashFileToolUses("cat file > /tmp/dev/null"), []);
 	assert.deepEqual(await detectBashFileToolUses("cat file 2> err"), []);
 	assert.deepEqual(await detectBashFileToolUses("echo hi > out"), []);
 });
@@ -70,10 +81,14 @@ test("complex shell, substitutions, heredocs, blocks, and unknown flags are reje
 		"while read line; do cat \"$line\"; done",
 		"f() { cat file; }",
 		"cat -A file",
+		"cat -5 file",
+		'cat "-A" file',
 		"head -c 10 file",
 		"sed -i 's/a/b/' file",
 		"sed -n 's/a/b/p' file",
 		"grep -v foo file",
+		'grep "-v" foo file',
+		'rg "-q" foo',
 		"rg --files",
 		"cat file 2>&1 | head",
 		"cat \"unterminated",
@@ -116,6 +131,7 @@ function fakeExtension() {
 	const tools = new Map<string, Record<string, unknown>>();
 	const handlers = new Map<string, (event: Record<string, unknown>, ctx: unknown) => Promise<unknown>>();
 	let activeTools: string[] = ["bash", "read", "grep"];
+	let settings: Record<string, unknown> = {};
 	const pi = {
 		registerTool(tool: Record<string, unknown> & { name: string }) {
 			tools.set(tool.name, tool);
@@ -125,6 +141,9 @@ function fakeExtension() {
 		},
 		getActiveTools() {
 			return [...activeTools];
+		},
+		getSettings() {
+			return settings;
 		},
 	} as unknown as ExtensionAPI;
 	bashExtension(pi);
@@ -141,6 +160,9 @@ function fakeExtension() {
 		handler: handlers.get("tool_result")!,
 		setActiveTools(next: string[]) {
 			activeTools = next;
+		},
+		setSettings(next: Record<string, unknown>) {
+			settings = next;
 		},
 	};
 }
@@ -174,8 +196,23 @@ test("the override keeps the built-in execution details and carries prompt metad
 	assert.equal(typeof tool.parameters, "object");
 	assert.ok(tool.execute);
 
-	const result = await tool.execute("call-1", { command: "printf smoke" });
+	const ctx = {
+		cwd: process.cwd(),
+		model: undefined,
+		sessionManager: { getSessionId: () => "test", getSessionFile: () => undefined },
+	};
+	const result = await tool.execute("call-1", { command: "printf smoke" }, undefined, undefined, ctx);
 	assert.match(result.content[0]?.text ?? "", /smoke/);
+
+	fake.setSettings({ shellCommandPrefix: "export SMOKE_PREFIX=yes" });
+	const prefixed = await tool.execute(
+		"call-2",
+		{ command: 'printf "%s" "$SMOKE_PREFIX"' },
+		undefined,
+		undefined,
+		ctx,
+	);
+	assert.equal(prefixed.content[0]?.text, "yes");
 });
 
 test("tool_result prepends a note and preserves details, structuredContent, and isError", async () => {

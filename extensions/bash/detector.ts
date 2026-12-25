@@ -23,12 +23,13 @@ interface FileToolSpec {
 	tool: FileTool;
 	flags: ReadonlySet<string>;
 	require?: RegExp;
+	digits?: boolean;
 }
 
 const FILE_TOOLS: Record<string, FileToolSpec> = {
 	cat: { tool: "read", flags: new Set(["-n"]) },
-	head: { tool: "read", flags: new Set(["-n"]) },
-	tail: { tool: "read", flags: new Set(["-n"]) },
+	head: { tool: "read", flags: new Set(["-n"]), digits: true },
+	tail: { tool: "read", flags: new Set(["-n"]), digits: true },
 	sed: {
 		tool: "read",
 		flags: new Set(["-n"]),
@@ -68,11 +69,9 @@ const UNSAFE_TYPES = new Set([
 ]);
 const SUBSTITUTION_MARKERS = ["$(", "`", "<(", ">("];
 const MISREAD_LINE_BREAKS = ["$\\\n", "\\\r\n"];
-const WRITES_FILE_PATTERN = />>?\s*[^&\s]/;
-const DEV_NULL = "/dev/null";
 const HEAD_SINK_PATTERNS = [/^head$/, /^head\s+-n\s*\d+$/, /^head\s+-\d+$/];
-const FLAG_PATTERN = /\s(--?[A-Za-z0-9][A-Za-z0-9-]*)/g;
 const SHORT_FLAGS_PATTERN = /^-([A-Za-z0-9]+)$/;
+const REDIRECT_PATTERN = /^(?:&>>|&>|>>?&|>>?\||>>?|<>|<<<|<<-?|<<|<)/;
 
 let parserInit: Promise<void> | undefined;
 let bashLanguage: Promise<Language> | undefined;
@@ -129,24 +128,39 @@ function hasUnsafeNode(node: Node): boolean {
 	return false;
 }
 
-function flagAllowed(flags: ReadonlySet<string>, flag: string): boolean {
+function flagAllowed(flags: ReadonlySet<string>, flag: string, allowDigits: boolean): boolean {
 	if (flags.has(flag)) return true;
 	const short = SHORT_FLAGS_PATTERN.exec(flag);
 	if (!short) return false;
 	for (const char of short[1] ?? "") {
-		if (/\d/.test(char)) continue;
+		if (/\d/.test(char)) {
+			if (!allowDigits) return false;
+			continue;
+		}
 		if (!flags.has(`-${char}`)) return false;
 	}
 	return true;
 }
 
-function fileToolFor(name: string, text: string): FileTool | null {
+function commandArguments(command: Node): string[] {
+	const args: string[] = [];
+	for (const child of named(command)) {
+		if (child.type === "command_name") continue;
+		// Shell strips quotes before the command sees an option word; remove
+		// them so `cat "-A" file` is recognized as the unknown flag it is.
+		args.push(child.text.trim().replace(/['"]/g, ""));
+	}
+	return args;
+}
+
+function fileToolFor(name: string, text: string, args: readonly string[]): FileTool | null {
 	const spec = FILE_TOOLS[name];
 	if (!spec) return null;
 	if (spec.require && !spec.require.test(text)) return null;
-	for (const match of text.matchAll(FLAG_PATTERN)) {
-		const flag = match[1];
-		if (flag && !flagAllowed(spec.flags, flag)) return null;
+	for (const token of args) {
+		if (!token.startsWith("-") || token === "-") continue;
+		const flag = token.startsWith("--") ? token.split("=")[0] ?? token : token;
+		if (!flagAllowed(spec.flags, flag, spec.digits === true)) return null;
 	}
 	return spec.tool;
 }
@@ -160,7 +174,7 @@ function commandName(command: Node): string | null {
 function fileToolUse(command: Node): FileToolUse | null {
 	const name = commandName(command);
 	if (!name) return null;
-	const tool = fileToolFor(name, nodeText(command));
+	const tool = fileToolFor(name, nodeText(command), commandArguments(command));
 	return tool ? { tool, command: name } : null;
 }
 
@@ -172,14 +186,34 @@ function headLimitedCommand(pipeline: Node): Node | null {
 	return commands[0] ?? null;
 }
 
+function redirectTarget(text: string): { operator: string; target: string } | null {
+	let rest = text.trim();
+	const fd = /^\d+/.exec(rest);
+	if (fd) rest = rest.slice(fd[0].length).trimStart();
+	const match = REDIRECT_PATTERN.exec(rest);
+	if (!match) return null;
+	const operator = match[0];
+	const target = rest.slice(operator.length).trim().replace(/^['"]|['"]$/g, "");
+	return { operator, target };
+}
+
+function fileRedirectWritesFile(node: Node): boolean {
+	const parsed = redirectTarget(nodeText(node));
+	if (!parsed) return true;
+	const { operator, target } = parsed;
+	if (!operator.includes(">")) return false;
+	if (target === "/dev/null") return false;
+	if (operator === ">&" || operator === ">>&") {
+		return !(/^\d+$/.test(target) || target === "-");
+	}
+	return true;
+}
+
 function redirectRulesOutFileTool(node: Node): boolean {
 	for (const child of named(node)) {
 		const kind = child.type;
 		if (STDIN_REDIRECT_TYPES.has(kind)) return true;
-		if (kind === "file_redirect") {
-			const text = nodeText(child);
-			if (WRITES_FILE_PATTERN.test(text) && !text.includes(DEV_NULL)) return true;
-		}
+		if (kind === "file_redirect" && fileRedirectWritesFile(child)) return true;
 	}
 	return false;
 }
